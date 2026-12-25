@@ -11,9 +11,13 @@ br update <id> --claim
 br close <id> --reason "Completed"
 ```
 
-Each checkout has a local SQLite database. Git shares `.beads/issues.jsonl`. After pulling changes, run `br sync --import-only` with no pending local issue changes. After updating issues, run `br sync --flush-only` and review the JSONL diff. Only when authorized, stage `.beads/issues.jsonl` and commit it explicitly. `br` never commits or pushes.
+Each checkout has a local SQLite database. Git shares `.beads/issues.jsonl`. A linked git worktree is the exception: `br` there uses the main checkout's `.beads` unless `BEADS_DIR` names the worktree's own, so run `export BEADS_DIR=$PWD/.beads` first. After pulling changes, run `br sync --import-only` with no pending local issue changes. After updating issues, run `br sync --flush-only` and review the JSONL diff. Only when authorized, stage `.beads/issues.jsonl` and commit it explicitly. `br` never commits or pushes.
 
 At handoff, report changed files, checks, issue status and any sync errors. Do not commit or push without explicit permission.
+
+## Build and test
+
+`CLAUDE.md` has the build and test commands and the architecture overview.
 
 ## Non-Interactive Shell Commands
 

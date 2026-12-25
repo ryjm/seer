@@ -13,7 +13,7 @@ br update <id> --claim
 br close <id> --reason "Completed"
 ```
 
-Each checkout has a local SQLite database. Git shares `.beads/issues.jsonl`. After pulling changes, run `br sync --import-only` with no pending local issue changes. After updating issues, run `br sync --flush-only` and review the JSONL diff. Only when authorized, stage `.beads/issues.jsonl` and commit it explicitly. `br` never commits or pushes.
+Each checkout has a local SQLite database. Git shares `.beads/issues.jsonl`. A linked git worktree is the exception: `br` there uses the main checkout's `.beads` unless `BEADS_DIR` names the worktree's own, so run `export BEADS_DIR=$PWD/.beads` first. After pulling changes, run `br sync --import-only` with no pending local issue changes. After updating issues, run `br sync --flush-only` and review the JSONL diff. Only when authorized, stage `.beads/issues.jsonl` and commit it explicitly. `br` never commits or pushes.
 
 At handoff, report changed files, checks, issue status and any sync errors. Do not commit or push without explicit permission.
 
@@ -38,6 +38,22 @@ The MCP alignment canary in `tools/` is plain Node (no dependencies):
 node --test tools/check-ship-alignment.test.mjs                 # hermetic tests
 SEER_MCP_URL=http://127.0.0.1:8080/mcp SEER_MCP_COOKIE='urbauth-~sampel=...' \
   node tools/check-ship-alignment.mjs                           # live ship check
+```
+
+The engine under `rwkv-engine/` and the tools have one required check. It
+builds the artifact into `rwkv-engine/dist/`, then runs the Rust tests and
+every Node test:
+
+```bash
+tools/verify-rwkv
+```
+
+One suite alone needs that artifact first: the Node tests read
+`rwkv-engine/dist/` and the Rust tests read `RWKV_WEIGHTS`.
+
+```bash
+node --test tools/*.test.mjs       # pass the glob: Node reads `tools/` as a file name
+(cd rwkv-engine && RWKV_WEIGHTS=$PWD/dist/weights.bin cargo test --release)
 ```
 
 Compiling `desk/app/seer.hoon` takes about 25 seconds on a dev ship; check one
