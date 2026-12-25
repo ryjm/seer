@@ -4843,9 +4843,7 @@
   =.  core  +:(on-load:ag on-save:incoming)
   =/  reviewed
     (on-poke:core %seer-action !>((command-for core [%answered-item ~nec %shared %remote %good])))
-  =/  copies
-    (murn -.reviewed (soft ,[%pass wire=path %agent destination=[ship=@p app=@tas] %poke mark=@tas body=vase]))
-  =/  sent  (snag 0 copies)
+  =/  sent  (snag 0 (pokes -.reviewed))
   =/  receiver  ~(. seer-agent local-bowl(our ship.destination.sent))
   =.  receiver  +:(on-load:receiver on-save:+.reviewed)
   =.  receiver  +:(on-poke:receiver mark.sent body.sent)
@@ -6388,14 +6386,24 @@
   =/  act=action  [%answered-item who.rev stack.rev item.rev grade]
   =/  cmd  (make-command (slav %da (peek-epoch core)) op act)
   (peek-receipt core cmd(digest (payload-digest revision act)))
+::  +pokes: the pokes .cards send to an agent. the card is matched by
+::  its type: a mold with a vase in it rebuilds the vase's whole type,
+::  which takes most of a minute
+::
+++  pokes
+  |=  cards=(list card:agent:gall)
+  ^-  (list [wire=path destination=[ship=@p app=@tas] mark=@tas body=vase])
+  %+  murn  cards
+  |=  c=card:agent:gall
+  ?.  ?=([%pass * %agent * %poke *] c)  ~
+  `[p.c [ship.q.c name.q.c] cage.task.q.c]
 ::  +copies: how many pokes .cards send to an agent; an answer to a
 ::  followed card sends one, to copy the card into our stack
 ::
 ++  copies
   |=  cards=(list card:agent:gall)
   ^-  @ud
-  %-  lent
-  (murn cards (soft ,[%pass wire=path %agent destination=[ship=@p app=@tas] %poke *]))
+  (lent (pokes cards))
 ::  +review-timers: the review-schedule waits .cards set; a recorded
 ::  answer to one of our cards sets one
 ::
@@ -7061,10 +7069,7 @@
   =/  shown  (head-revision-of core)
   =/  queued  (peek-queue core)
   =/  sent  (answer-form core 'copied' answered 'good' `shown)
-  =/  move
-    %+  snag  0
-    %+  murn  cards.sent
-    (soft ,[%pass wire=path %agent destination=[ship=@p app=@tas] %poke mark=@tas body=vase])
+  =/  move  (snag 0 (pokes cards.sent))
   =/  copy  !<(command body.move)
   =/  before  (saved core.sent)
   ::  the copy comes back as the agent's poke to itself
@@ -7122,10 +7127,7 @@
   =/  answered=review  [~nec %shared %card]
   =/  due=review  [~zod %mine %own]
   =/  sent  (plain-answer core 'copied' answered 'good')
-  =/  move
-    %+  snag  0
-    %+  murn  cards.sent
-    (soft ,[%pass wire=path %agent destination=[ship=@p app=@tas] %poke mark=@tas body=vase])
+  =/  move  (snag 0 (pokes cards.sent))
   =/  copy  !<(command body.move)
   =/  mine  (peek-stack core.sent %mine)
   ::  the copy comes back as the agent's poke to itself
