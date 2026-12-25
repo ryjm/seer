@@ -2,7 +2,8 @@ use rwkv_engine::Engine;
 
 #[test]
 fn missing_mixer_values_fail_at_load_time() {
-    let path = std::env::var("RWKV_WEIGHTS").expect("path to weights.bin");
+    let path = std::env::var("RWKV_WEIGHTS")
+        .expect("RWKV_WEIGHTS: path to weights.bin from tools/build-rwkv-artifact");
     let weights = std::fs::read(path).expect("read weights");
     for (tensor, elements) in [
         ("time_mixer.rkvdag_lerp", 8 * 64),
