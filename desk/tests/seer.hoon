@@ -71,10 +71,15 @@
 ++  cancelled
   ^-  sign-arvo
   [%iris %http-response %cancel ~]
+::  +command-for: .act as a command whose operation id is its own for
+::  this state and action. the id reads the saved state's value: its
+::  type is the same every time, and serializing it took nine tenths of
+::  the suite's run
+::
 ++  command-for
   |=  [core=agent:gall act=action]
   ^-  command
-  (make-command (slav %da (peek-epoch core)) (scot %uv (shax (jam [on-save:core act]))) act)
+  (make-command (slav %da (peek-epoch core)) (scot %uv (shax (jam [q:on-save:core act]))) act)
 ++  do-command
   |=  [core=agent:gall cmd=command]
   ^-  agent:gall
