@@ -567,7 +567,7 @@
         (~(get by proposals.u.session) (@tas i.t.t.t.path))
       =/  preview=plan-preview
         ?~  draft  [%invalid %not-found 0x0 stacks.state ~ ~]
-        (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state u.draft)
+        (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state u.draft evidence.state learning.state)
       ``json+!>((preview-json:effects preview (slav %ud i.t.t.t.t.path)))
         [%x %learning @ ~]
       ?:  (gth (met 3 i.t.t.path) 4.096)
@@ -666,7 +666,7 @@
   --
 ::  cards: list of outgoing moves
 ::  stak:  the current stack
-::  answer-fence: the head-revision an answer form cites
+::  form-fence: the revision or digest cited by a conditional form
 ::  htmx-request: whether htmx sent the web request being answered
 ::
 =|  $:  cards=(list card)
@@ -676,7 +676,7 @@
         acting-operation=@t
         acting-epoch=@da
         form-fields=(map @t @t)
-        answer-fence=(unit @t)
+        form-fence=(unit @)
         htmx-request=$~(%.n ?)
     ==
 ::
@@ -1256,13 +1256,23 @@
     =/  providers=(set ai-provider)  ~
     =?  providers  =('1' (form-got fields 'codex'))  (~(put in providers) %codex)
     =?  providers  =('1' (form-got fields 'claude'))  (~(put in providers) %claude)
-    (apply-web-action eyre-id [%set-context-egress (slug-reference (form-got fields 'context-id')) providers] (form-return fields) `'Source sharing permissions updated.')
+    %:  apply-web-action(form-fence `(form-got fields 'policy-revision'))
+      eyre-id
+      [%set-context-egress (slug-reference (form-got fields 'context-id')) providers]
+      (form-return fields)
+      `'Source sharing permissions updated.'
+    ==
       [[~ [%apps %seer %actions %cancel-work ~]] ~]
     =/  key=entity-key
       %-  need
       %-  (soft entity-key)
       [(slav %tas (form-got fields 'work-kind')) (slav %p (form-got fields 'work-owner')) (slug-reference (form-got fields 'work-scope')) (slug-reference (form-got fields 'work-id'))]
-    (apply-web-action eyre-id [%cancel-work key] (form-return fields) `'Work cancelled. Later results will not be applied.')
+    %:  apply-web-action(form-fence (submitted-version 'work-attempt'))
+      eyre-id
+      [%cancel-work key]
+      (form-return fields)
+      `'Work cancelled. Later results will not be applied.'
+    ==
       [[~ [%apps %seer %actions %archive-orphan-contexts ~]] ~]
     (apply-web-action eyre-id [%archive-orphan-contexts ~] [%settings ~] `'Unlinked sources archived. History is retained.')
       [[~ [%apps %seer %actions %collect-retained ~]] ~]
@@ -1327,7 +1337,7 @@
   ::
       [[~ [%apps %seer %actions %discard-capture ~]] ~]
     =/  capture-id  (slug-reference (form-got fields 'capture'))
-    %:  apply-web-action
+    %:  apply-web-action(form-fence `(form-got fields 'proposals-digest'))
       eyre-id
       [%discard-capture capture-id]
       [%inbox ~]
@@ -1356,7 +1366,7 @@
   ::  revision must pass the same check as a conditional answer.
   ::
       [[~ [%apps %seer %actions %answer ~]] ~]
-    %:  apply-web-action(answer-fence (~(get by fields) 'head-revision'))
+    %:  apply-web-action(form-fence (~(get by fields) 'head-revision'))
       eyre-id
       (form-answer fields)
       [%review ~]
@@ -1370,7 +1380,7 @@
   ::  answers 404 and grades nothing.
   ::
       [[~ [%apps %seer %actions %conditional-answer ~]] ~]
-    %:  apply-web-action(answer-fence `(form-got fields 'head-revision'))
+    %:  apply-web-action(form-fence `(form-got fields 'head-revision'))
       eyre-id
       (form-answer fields)
       [%review ~]
@@ -1572,7 +1582,7 @@
     =/  question-id  (form-id 'q')
     =/  selections  (form-selections fields [%stack owner stack-name `item-name])
     ?~  selections  (respond-page eyre-id target-page `source-unavailable)
-    %:  apply-web-action
+    %:  apply-web-action(form-fence (submitted-version 'incarnation'))
       eyre-id
       :*  %ask-card
           question-id
@@ -1710,7 +1720,7 @@
       [[~ [%apps %seer %actions %delete-item ~]] ~]
     =/  stack-name  (slug-reference (form-got fields 'stack'))
     =/  item-name   (slug-reference (form-got fields 'item'))
-    %:  apply-web-action
+    %:  apply-web-action(form-fence (submitted-version 'incarnation'))
       eyre-id
       [%delete-item stack-name item-name]
       [%stack our.bol stack-name]
@@ -1719,7 +1729,7 @@
   ::
       [[~ [%apps %seer %actions %delete-stack ~]] ~]
     =/  stack-name  (slug-reference (form-got fields 'stack'))
-    %:  apply-web-action
+    %:  apply-web-action(form-fence (submitted-version 'incarnation'))
       eyre-id
       [%delete-stack our.bol stack-name]
       [%stacks ~]
@@ -1752,6 +1762,14 @@
   ^-  @tas
   =/  suffix  (scot %uv (shax (jam [(form-got form-fields 'idempotency-epoch') (form-got form-fields 'operation-id')])))
   (slav %tas (crip "{(trip prefix)}-{(skip (trip suffix) |=(ch=@ =('.' ch)))}"))
+::
+::  keep the submitted text, including empty or malformed fields, in
+::  the receipt digest. only the exact pair the page prints can match.
+::
+++  submitted-version
+  |=  first=@t
+  ^-  (unit @)
+  `(jam [(form-got form-fields first) (form-got form-fields 'content-revision')])
 ::
 ++  form-provider
   ^-  ai-provider
@@ -1851,14 +1869,14 @@
   ::  a refused conditional answer is a 409; its receipt says why
   ::
   =?  status-code.response-header.payload
-      ?&(?=(^ answer-fence) =(%conflict status.receipt))
+      ?&(?=(%answered-item -.act) ?=(^ form-fence) =(%conflict status.receipt))
     409
   :_  (stamp-shown page reviews)
   %+  weld  cards.u.ran
   (give-simple-payload:app eyre-id payload)
 ::
 ::  +web-command: apply one browser action under the form's operation
-::  envelope; ~ when the envelope is malformed. a conditional answer's
+::  envelope. ~ when the envelope is malformed. a conditional form's
 ::  digest covers the revision it cites (+payload-digest)
 ::
 ++  web-command
@@ -1869,7 +1887,7 @@
   ?~  epoch  [~ state]
   ?.  ?&(!=('' operation) (bounded-text:ev operation 128))  [~ state]
   =/  cmd  (make-command u.epoch operation act)
-  =.  digest.cmd  (payload-digest answer-fence act)
+  =.  digest.cmd  (payload-digest form-fence act)
   =^  cards  state  (apply-command(operator-authorized %.y) cmd)
   :_  state
   `[cards (operation-receipt-at:effects operating.state u.epoch operation `digest.cmd)]
@@ -1980,6 +1998,16 @@
   ?:  present:(~(got by versions.operating.state) key)  $(keys t.keys)
   $(keys t.keys, pending (~(del by pending) [owner.key scope.key id.key]))
 ::
+++  form-version-current
+  |=  key=entity-key
+  ^-  ?
+  ?~  form-fence  %.y
+  =/  ver  (~(get by versions.operating.state) key)
+  ?~  ver  %.n
+  ?&  present.u.ver
+      =(u.form-fence (jam [(scot %ud incarnation.u.ver) (scot %ud content-revision.u.ver)]))
+  ==
+::
 ::  all grades must address the intended card and slot. only a
 ::  conditional answer must also match the head and its revision.
 ::
@@ -1987,7 +2015,7 @@
   |=  rev=review
   ^-  (unit @tas)
   =/  refusal  (misaddressed-grade our.bol rev (context-stack who.rev stack.rev))
-  =/  fence  answer-fence
+  =/  fence  form-fence
   ?~  fence  refusal
   =/  reviews  all-reviews
   ?.  ?&(?=(^ reviews) =(rev i.reviews))  `%review-head-moved
@@ -2850,7 +2878,12 @@
   =/  error  (packet-egress-error:ev u.packet contexts.state evidence.state)
   ?^  error  error
   ?.  =(%edit mode.question)  ~
-  =/  subject  subject.request.u.packet
+  (edit-subject-error u.packet)
+::
+++  edit-subject-error
+  |=  packet=context-packet
+  ^-  (unit @tas)
+  =/  subject  subject.request.packet
   ?~  subject  `%subject-version-unavailable
   =/  current  (~(get by versions.operating.state) key.u.subject)
   ?~  current  `%subject-not-found
@@ -2958,7 +2991,7 @@
     ==
   =/  result=(each (quip card _state) tang)
     ?.  ?&  =(seer-schema-version schema.cmd)
-            =(digest.cmd (payload-digest answer-fence payload.cmd))
+            =(digest.cmd (payload-digest form-fence payload.cmd))
         ==
       [%& (fail-action %invalid %invalid-command)]
     ?:  ?&(!system-authorized (system-action payload.cmd))
@@ -3232,6 +3265,7 @@
     %~  add-item  stack-emit  u.pub
     ::
       %delete-stack
+    ?.  (form-version-current [%stack who.act %root stak.act])  (fail-action %conflict %stale-form)
     =/  stack-to-delete  (context-stack who.act stak.act)
     ?~  stack-to-delete  (fail-action %blocked %missing-stack)
     =.  state  (archive-context-scope [%stack who.act stak.act ~])
@@ -3245,6 +3279,7 @@
     =<  abet
     (~(delete-stack stack-emit u.stack-to-delete) who.act)
       %delete-item
+    ?.  (form-version-current [%card our.bol stak.act item.act])  (fail-action %conflict %stale-form)
     =/  parent  (~(get by stacks) stak.act)
     ?~  parent  (fail-action %blocked %missing-stack)
     ?.  (~(has by items.u.parent) item.act)
@@ -3403,6 +3438,14 @@
     ?.  =(our.bol owner.work.act)  (fail-action %unauthorized %wrong-owner)
     =/  job  (~(get by jobs.operating.state) work.act)
     ?~  job  (fail-action %blocked %work-not-found)
+    ::  queued retries can still carry the previous attempt until dispatch.
+    =/  ver  (~(get by versions.operating.state) work.act)
+    ?:  ?&  ?=(^ form-fence)
+            ?|  ?=(~ ver)
+                !=(u.form-fence (jam [(scot %ud attempt.u.job) (scot %ud content-revision.u.ver)]))
+            ==
+        ==
+      (fail-action %conflict %stale-form)
     ::  Captures and proposals await a decision, not a transport.
     ?.  ?=(?(%question %change %context %login) kind.work.act)
       (fail-action %blocked %action-not-applicable)
@@ -3565,7 +3608,7 @@
           ~
           preconditions.act
       ==
-    =/  preview  (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state draft)
+    =/  preview  (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state draft evidence.state learning.state)
     ?.  =(%ok status.preview)  (fail-action status.preview reason.preview)
     =/  staged
       (stage-artifact:memory our.bol now.bol capture.act session draft learning.state evidence.state contexts.state)
@@ -3584,7 +3627,7 @@
     =/  maybe-draft  (~(get by proposals.session) proposal.act)
     ?~  maybe-draft  [~ state]
     =/  draft  u.maybe-draft
-    =/  preview  (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state draft)
+    =/  preview  (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state draft evidence.state learning.state)
     ?.  =(digest.act digest.preview)  (fail-action %conflict %plan-digest-mismatch)
     ?.  =(%ok status.preview)  (fail-action status.preview reason.preview)
     ?~  artifact.draft  (fail-action %blocked %artifact-unavailable)
@@ -3644,6 +3687,8 @@
     =/  maybe-session  (~(get by captures.state) capture.act)
     ?~  maybe-session  [~ state]
     =/  session  u.maybe-session
+    ?:  ?&(?=(^ form-fence) !=(u.form-fence (scot %ux (shax (jam proposals.session)))))
+      (fail-action %conflict %stale-form)
     =/  drafts  ~(val by proposals.session)
     =.  learning.state
       =/  store  learning.state
@@ -3723,6 +3768,8 @@
     =/  found  (~(get by contexts.state) id.act)
     ?~  found  [~ state]
     =/  source  u.found
+    ?:  ?&(?=(^ form-fence) !=(u.form-fence (scot %ud policy-revision.source)))
+      (fail-action %conflict %stale-form)
     ?:  =(providers.act egress.source)  [~ state]
     =.  source
       source(egress providers.act, policy-revision +(policy-revision.source), updated-at now.bol)
@@ -3873,6 +3920,7 @@
     =.  shared-manifest-rev.state  manifest-rev
     [~ state]
       %ask-card
+    ?.  (form-version-current [%card owner.act stak.act item.act])  (fail-action %conflict %stale-form)
     ?:  ?|  =(0 (met 3 prompt.act))
             (~(has by questions.state) id.act)
             ?&  =(%edit mode.act)

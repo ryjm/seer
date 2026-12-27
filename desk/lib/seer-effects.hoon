@@ -470,9 +470,20 @@
   ~[[%create-card stack.draft card.draft title.draft front.draft back.draft '' '' '']]
 ::
 ++  proposal-preview
-  |=  [our=@p now=@da stacks=(map @tas stack) versions=(map entity-key entity-version) draft=proposal]
+  |=  $:  our=@p
+          now=@da
+          stacks=(map @tas stack)
+          versions=(map entity-key entity-version)
+          draft=proposal
+          evidence=evidence-state
+          learning=learning-state
+      ==
   ^-  plan-preview
-  (validate-plan our now stacks versions (proposal-operations draft) preconditions.draft)
+  =/  preview  (validate-plan our now stacks versions (proposal-operations draft) preconditions.draft)
+  ::  retention and decisions can change these records under the same ids.
+  =/  packet  ?~(packet.draft ~ (~(get by packets.evidence) u.packet.draft))
+  =/  artifact  ?~(artifact.draft ~ (~(get by artifacts.learning) u.artifact.draft))
+  preview(digest (shax (jam [digest.preview draft packet artifact])))
 ::
 ++  reference-json
   |=  key=entity-key

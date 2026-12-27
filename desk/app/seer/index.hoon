@@ -578,6 +578,10 @@
             ;input(type "hidden", name "work-owner", value (scow %p owner.key));
             ;input(type "hidden", name "work-scope", value (trip scope.key));
             ;input(type "hidden", name "work-id", value (trip id.key));
+            ;input(type "hidden", name "work-attempt", value (scow %ud attempt.work));
+            ;+  =/  ver  (~(get by versions.control) key)
+                ?~  ver  ;span.hidden;
+                ;input(type "hidden", name "content-revision", value (scow %ud content-revision.u.ver));
             ;*  ?:  ?=(%stack -.page)
                   (context-return-fields [%stack owner.page name.page ~])
                 ?:  ?=(%stack-browse -.page)
@@ -990,6 +994,7 @@
         =method   "post"
         =action   "/apps/seer/actions/set-context-egress"
         =hx-post  "/apps/seer/actions/set-context-egress"
+        ;input(type "hidden", name "policy-revision", value (scow %ud policy-revision.source));
         ;input(type "hidden", name "context-id", value (trip id.source));
         ;*  (context-return-fields scope.source)
         ;fieldset.context-picker
@@ -4768,6 +4773,7 @@
               =method   "post"
               =action   "/apps/seer/actions/discard-capture"
               =hx-post  "/apps/seer/actions/discard-capture"
+              ;input(type "hidden", name "proposals-digest", value (scow %ux (shax (jam proposals.session))));
               ;input(type "hidden", name "capture", value (tas-tape capture-id));
               ;button.danger(type "submit"): Discard draft
             ==
@@ -4790,7 +4796,7 @@
     |=  [capture-id=@tas proposal-id=@tas draft=proposal]
     ^-  manx
     =/  preview
-      (proposal-preview:effects our created-at.draft stacks versions.control draft)
+      (proposal-preview:effects our created-at.draft stacks versions.control draft evidence learning)
     =/  projection  (preview-json:effects preview 262.144)
     =/  conflict=?
       ?|(!=(%ok status.preview) !(projection-complete projection))
@@ -5955,6 +5961,16 @@
       ;button(type "submit"): Add card
     ==
   ::
+  ++  version-fields
+    |=  key=entity-key
+    ^-  (list manx)
+    =/  ver  (~(get by versions.control) key)
+    ?~  ver  ~
+    :~
+      ;input(type "hidden", name "incarnation", value (scow %ud incarnation.u.ver));
+      ;input(type "hidden", name "content-revision", value (scow %ud content-revision.u.ver));
+    ==
+  ::
   ++  delete-stack-form
     |=  name=@tas
     ^-  manx
@@ -5962,6 +5978,7 @@
       =method     "post"
       =action     "/apps/seer/actions/delete-stack"
       =hx-post    "/apps/seer/actions/delete-stack"
+      ;*  (version-fields [%stack our %root name])
       ;input(type "hidden", name "stack", value (tas-tape name));
       ;button.danger(type "submit"): Delete stack
     ==
@@ -6581,6 +6598,7 @@
         =action   "/apps/seer/actions/ask-card"
         =hx-post  "/apps/seer/actions/ask-card"
         =hx-swap  "outerHTML"
+        ;*  (version-fields [%card owner stack-name item-name])
         ;input(type "hidden", name "owner", value (scow %p owner));
         ;input(type "hidden", name "stack", value (tas-tape stack-name));
         ;input(type "hidden", name "item", value (tas-tape item-name));
@@ -6884,6 +6902,7 @@
         =method     "post"
         =action     "/apps/seer/actions/delete-item"
         =hx-post    "/apps/seer/actions/delete-item"
+        ;*  (version-fields [%card owner stack-name item-name])
         ;input(type "hidden", name "stack", value (tas-tape stack-name));
         ;input(type "hidden", name "item", value (tas-tape item-name));
         ;button.danger(type "submit"): Delete

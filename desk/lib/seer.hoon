@@ -110,6 +110,8 @@
       'Activity history is full, and no saved result is available for this request. Review outstanding tasks before clearing activity history in Settings.'
     %operation-digest-conflict
       'This request reference belongs to different submitted content. Check the original activity result; it does not confirm this submission.'
+    %stale-form
+      'This form is out of date. Reload the page and review the current details before trying again.'
     %plan-digest-mismatch
       'The changes no longer match the preview you approved. Open the latest preview and review it before approving.'
     ?(%stale-precondition %stale-observation %content-conflict %original-mismatch)
@@ -438,16 +440,17 @@
   [seer-schema-version epoch operation (payload-digest ~ act) (shax (jam [epoch operation act])) act]
 ::
 ::  +payload-digest: what a command's digest covers: its action, and for
-::  a conditional answer also the head-revision it cites, under a tag no
+::  a conditional form also the revision it cites, under a tag no
 ::  action has. the receipt then names the revision the ship checked,
 ::  and the same operation resent citing another one is told its id
 ::  belongs to different content.
 ::
 ++  payload-digest
-  |=  [revision=(unit @t) act=action]
+  |=  [revision=(unit @) act=action]
   ^-  @ux
   ?~  revision  (shax (jam act))
-  (shax (jam [%conditional-answer u.revision act]))
+  ?:  ?=(%answered-item -.act)  (shax (jam [%conditional-answer u.revision act]))
+  (shax (jam [%conditional-form u.revision act]))
 ::
 ::  +misaddressed-grade: why a grade of .rev, whose stack is .found,
 ::  could not be written to .rev alone, or ~. a grade writes the row
