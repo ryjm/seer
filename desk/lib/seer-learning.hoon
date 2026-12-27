@@ -339,8 +339,10 @@
   =/  error  (validate-citations:ev packet citations evidence)
   ?^  error  [store ~ error]
   =/  fingerprint=@ux  (shax response)
+  ::  Match the exact input used by +find-reusable. A profile relabel can
+  ::  change that input even when the provider returns identical text.
   =/  signature=@ux
-    (shax (jam [our scope.request.packet kind fingerprint citations (packet-signature packet)]))
+    (shax (jam [our scope.request.packet kind fingerprint citations input-digest.packet]))
   =/  prior  (~(get by signatures.store) signature)
   ?^  prior
     =/  old  (~(get by artifacts.store) u.prior)

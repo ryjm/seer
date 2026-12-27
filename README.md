@@ -713,8 +713,11 @@ keys are the policy-conservative alternative.
 
 Work records expose `attempt`, `execution`, `effect`, `deadline`,
 `checkpoint`, `redirects`, invocation/output consumption, `usage`, and
-`stop_reason`. `cost` stays unknown. Completed proposals, stored answers,
-and committed library effects have separate dispositions.
+`stop_reason`. A call counts when Seer sends the provider request or Toil
+prompt, not when it subscribes or reuses an answer. Output bytes count the
+published UTF-8 text, including operation fields and quoted evidence, not
+the HTTP or JSON framing. `cost` stays unknown. Completed proposals, stored
+answers, and committed library effects have separate dispositions.
 
 ### Recovery
 

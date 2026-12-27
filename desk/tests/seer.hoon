@@ -3474,7 +3474,8 @@
     (expect-eq !>(1) !>(attempt.job))
     (expect-eq !>(`%codex) !>(provider.job))
     (expect-eq !>(%codex-test) !>(model-id.job))
-    (expect-eq !>(%context-frozen) !>(checkpoint.job))
+    (expect-eq !>(%provider-started) !>(checkpoint.job))
+    (expect-eq !>([1 0]) !>([invocations consumed-output-bytes]:job))
     (expect-eq !>(%'POST') !>(method.request))
     (expect-eq !>(codex-api-url:net) !>(url.request))
     (expect-eq !>(`'Bearer sk-test-codex-key') !>((header:net header-list.request 'authorization')))
@@ -3593,7 +3594,11 @@
   =^  cards  core  (arvo core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Because.' 10 5)))
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
+  =/  page  (peek-read core %*(. read-query kind %question, id `%q1))
+  =/  work  (json-field (snag 0 (json-rows page 'questions')) 'work')
   ;:  weld
+    (expect-eq !>(n+'1') !>((json-field work 'invocations')))
+    (expect-eq !>(n+'8') !>((json-field work 'consumed_output_bytes')))
     (expect-eq !>(%answered) !>(status.question))
     (expect-eq !>('Because.') !>(response.question))
     (expect-eq !>(1) !>(attempt.question))
@@ -3716,7 +3721,13 @@
   =/  invalid  (reply +.init cid 'not JSON')
   =/  late  (arvo (when +.init (add fixed-now ~m3)) (deadline-wire %question %q1 1) wake)
   =/  blocked  (with-toil 6 |.((run core act)))
+  =/  before  (need (peek-work pending %question %root %q1))
+  =/  renewed  +:(on-agent:+.init route [%fact %toil-turn-event !>([%init 0])])
+  =/  after  (need (peek-work +.completed %question %root %q1))
   ;:  weld
+    (expect-eq !>(0) !>(invocations.before))
+    (expect-eq !>(1) !>(invocations:(need (peek-work renewed %question %root %q1))))
+    (expect-eq !>([1 10]) !>([invocations consumed-output-bytes]:after))
     (expect-eq !>(~) !>((requests -.sent)))
     (expect-eq !>([cid `cid]) !>([cid.prompt rid.prompt]))
     (expect-eq !>(%.y) !>(?=(^ (find "Explain" (trip text.prompt)))))
@@ -3788,6 +3799,8 @@
   =/  lost  (on-agent:pending route [%kick ~])
   ;:  weld
     (expect-eq !>([%ready 'A brief']) !>([status.plan artifact.plan]))
+    %+  expect-eq  !>([1 13])
+    !>([invocations consumed-output-bytes]:(need (peek-work done %change %root %plan)))
     (expect-eq !>(%unknown) !>(effect:(need (peek-work +.lost %change %root %plan))))
     (expect-eq !>(~) !>((requests -.lost)))
   ==
@@ -3836,14 +3849,15 @@
     =/  done  +:(arvo pending wire (finished 200 ~ body))
     =/  question  (~(got by questions:(peek-ai done)) %q1)
     =/  card  (~(got by items:(need (peek-stack done %s1))) %c2)
-    [status.question response.question (item-text:effects card) last-review.card]
+    =/  job  (need (peek-work done %question %root %q1))
+    [status.question response.question (item-text:effects card) last-review.card consumed-output-bytes.job]
   =/  graded  (do core [%answered-item ~zod %s1 %c2 %good])
   =/  edited  (do core [%edit-item ~zod %s1 %c2 'Other' *perm-config 'front' 'back'])
   =/  reverted  (do edited [%edit-item ~zod %s1 %c2 'Card' *perm-config 'front' 'back'])
   ;:  weld
-    %+  expect-eq  !>([%answered 'Revised' ['New' 'Question' 'Answer'] `fixed-now])
+    %+  expect-eq  !>([%answered 'Revised' ['New' 'Question' 'Answer'] `fixed-now 24])
     !>((deliver graded))
-    %+  expect-eq  !>([%failed 'content-conflict' ['Card' 'front' 'back'] ~])
+    %+  expect-eq  !>([%failed 'content-conflict' ['Card' 'front' 'back'] ~ 0])
     !>((deliver reverted))
   ==
 ::
@@ -4648,7 +4662,7 @@
     (expect-eq !>(1) !>(attempt.completed))
     (expect-eq !>(%answered) !>(status.reused))
     (expect-eq !>('Qualified explanation') !>(response.reused))
-    (expect-eq !>(0) !>(attempt.reused-work))
+    (expect-eq !>([0 0 0]) !>([attempt invocations consumed-output-bytes]:reused-work))
     (expect-eq !>(~) !>((requests reused-cards)))
     (expect-eq !>(1) !>((lent (lookup 'front'))))
     (expect-eq !>(~) !>((lookup 'changed front')))
@@ -4656,6 +4670,53 @@
     (expect-eq !>(%working) !>(status.fresh))
     (expect-eq !>(1) !>(attempt.fresh))
     (expect-eq !>(%.y) !>(?=(^ (request-on fresh-cards (request-wire %question %q3 1)))))
+  ==
+::
+::  The label is part of the prompt. After a catalog refresh a new ask
+::  may need a new call, but the same returned text must still be reusable.
+::
+++  test-answer-reuse-after-catalog-relabel
+  ^-  tang
+  =/  result  (finished 200 ~ (codex-answer 'Café' 0 0))
+  =/  core  +:(arvo core:connected-question (request-wire %question %q1 1) result)
+  =.  core  (at-time core in-one-hour)
+  =^  refresh  core  (run core [%refresh-catalog %codex])
+  =.  core  +:(arvo core (need (wire-headed refresh %seer-catalog)) (finished 200 ~ (catalog-body 'test' 'Renamed')))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  ask=action  [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768]
+  =^  sent  core  (run core ask)
+  =.  core  +:(arvo core (request-wire %question %q2 1) result)
+  =/  published  (need (peek-work core %question %root %q2))
+  =^  repeated  core  (run core [%ask-card %q3 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  answer  (~(got by questions:(peek-ai core)) %q3)
+  =.  core  (do core [%delete-card-question %q2])
+  =^  recreated  core  (run core ask)
+  =/  work  (need (peek-work core %question %root %q2))
+  ;:  weld
+    (expect-eq !>('Renamed') !>(label.profile))
+    (expect-eq !>(1) !>((lent (requests sent))))
+    (expect-eq !>([1 5 `0]) !>([invocations consumed-output-bytes usage]:published))
+    (expect-eq !>([%answered 'Café']) !>([status.answer response.answer]))
+    (expect-eq !>(~) !>((requests repeated)))
+    (expect-eq !>(~) !>((requests recreated)))
+    (expect-eq !>([%succeeded 0 0 ~]) !>([execution invocations consumed-output-bytes usage]:work))
+  ==
+::
+++  test-retry-reuses-answer-without-charging-the-previous-call
+  ^-  tang
+  =/  core  core:connected-question
+  =.  core  +:(arvo core (request-wire %question %q1 1) (finished 503 ~ 'down'))
+  =/  failed  (need (peek-work core %question %root %q1))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =.  core  +:(arvo core (request-wire %question %q2 1) (finished 200 ~ (codex-answer 'Known' 2 1)))
+  =^  retry  core  (run core [%retry-card-question %q1])
+  =/  work  (need (peek-work core %question %root %q1))
+  ;:  weld
+    (expect-eq !>([%failed 1 0]) !>([execution invocations consumed-output-bytes]:failed))
+    (expect-eq !>(~) !>((requests retry)))
+    (expect-eq !>('Known') !>(response:(~(got by questions:(peek-ai core)) %q1)))
+    (expect-eq !>([%succeeded 0 0 ~]) !>([execution invocations consumed-output-bytes usage]:work))
   ==
 ::
 ++  test-purge-cancels-dependent-requests
@@ -5080,6 +5141,8 @@
   =/  refused  (do-command graded cmd)
   ;:  weld
     (expect-eq !>(%ready) !>(status.request))
+    %+  expect-eq  !>([1 46])
+    !>([invocations consumed-output-bytes]:(need (peek-work core %change %root %plan)))
     (expect-eq !>(%.y) !>((~(has by items.before) %c1)))
     (expect-eq !>(%.n) !>((~(has by review-items.before) %c2)))
     (expect-eq !>(%applied) !>(status:(~(got by changes:(peek-ai approved)) %plan)))
@@ -5156,6 +5219,7 @@
   ::  A valid plan from the failed attempt cannot settle its replacement.
   =.  core  (finish-card-plan core %c1)
   =/  current  (~(got by changes:(peek-ai core)) %plan)
+  =/  job  (need (peek-work core %change %root %plan))
   =/  wire  (request-wire %change %plan 2)
   =.  core  +:(arvo core wire (finished 429 ~ 'slow down'))
   =/  limited  (~(got by changes:(peek-ai core)) %plan)
@@ -5165,6 +5229,7 @@
     (expect-eq !>(~[wire]) !>((turn (requests retry) |=([w=path *] w))))
     (expect-eq !>(~) !>((requests again)))
     (expect-eq !>([%working 2]) !>([status.current attempt.current]))
+    (expect-eq !>([1 0 ~]) !>([invocations consumed-output-bytes usage]:job))
     (expect-eq !>([%failed 'provider-rate-limited']) !>([status.limited response.limited]))
   ==
 ::

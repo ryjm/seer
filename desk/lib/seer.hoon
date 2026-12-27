@@ -956,10 +956,13 @@
       ?:  =(%login kind.key)  ~m15
       ?:  =(%context kind.key)  ~s20
       ~m3
+    ::  Direct generation sends its POST on claim. Toil first subscribes
+    ::  to the conversation and sends its prompt on the initial fact.
+    =/  issued  ?&(?=(^ profile.inputs) !=(`%toil provider))
     %=  job
       attempt                attempt
       deadline               `(add now window)
-      checkpoint             ?~(packet %none %context-frozen)
+      checkpoint             ?:(issued %provider-started ?~(packet %none %context-frozen))
       provider               provider
       model-id               ?~(profile.inputs %none id.u.profile.inputs)
       model-revision         ?~(model-version 0 content-revision.u.model-version)
@@ -969,7 +972,7 @@
       prompt-version         ?~(packet 0 prompt-version.u.packet)
       schema-version         seer-schema-version
       max-invocations        1
-      invocations            0
+      invocations            ?:(issued 1 0)
       input-bytes            ?~(packet 0 prompt-bytes.u.packet)
       max-input-bytes        131.072
       max-output-bytes       65.536
@@ -1012,6 +1015,12 @@
           !=(%running execution.u.work.prev)
       ==
     =/  job  (fall old *work-record)
+    ::  A retry can be answered from memory without ever reaching +claim-work.
+    =?  job  ?&  ?=(?(%question %change) kind.key)
+                 =(%failed execution.job)
+                 ?=(?(%queued %succeeded) execution.next-work)
+             ==
+      *work-record
     =.  job
       %=  job
         execution   execution.next-work

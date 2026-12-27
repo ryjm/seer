@@ -308,6 +308,7 @@
     ?:  ?=([%seer-toil ?(%question %change) @ @ ~] wire)
       ?.  =(our.bol src.bol)  [~ this]
       =^  cards  state  (take-toil:sc i.t.wire i.t.t.wire i.t.t.t.wire sign)
+      =.  operating.state  operating.state(changed ~, failure ~)
       =^  more  state  flush:sc
       [(weld cards more) this]
     =/  current-fetch
@@ -3892,7 +3893,7 @@
     =.  updated-at.question  now.bol
     =.  questions.state
       (~(put by questions.state) id.act question)
-    =.  state  (record-usage [%question our.bol %root id.act] usage.act)
+    =.  state  (record-usage [%question our.bol %root id.act] usage.act citations.act (met 3 response.act))
     [~ state]
       %apply-card-edit
     =/  maybe-question  (~(get by questions.state) id.act)
@@ -3942,7 +3943,8 @@
     =.  updated-at.question    now.bol
     =.  questions.state
       (~(put by questions.state) id.act question)
-    =.  state  (record-usage [%question our.bol %root id.act] usage.act)
+    =/  bytes  :(add (met 3 title.act) (met 3 front.act) (met 3 back.act) (met 3 response.act))
+    =.  state  (record-usage [%question our.bol %root id.act] usage.act citations.act bytes)
     [edit-cards state]
       %fail-card-question
     =/  maybe-question  (~(get by questions.state) id.act)
@@ -4065,7 +4067,13 @@
     =.  artifact.request    artifact.act
     =.  updated-at.request  now.bol
     =.  changes.state  (~(put by changes.state) id.act request)
-    =.  state  (record-usage [%change our.bol %root id.act] usage.act)
+    =/  bytes
+      ;:  add
+        (met 3 summary.act)
+        (met 3 artifact.act)
+        (roll operations.act |=([op=state-operation n=@ud] (add n (operation-bytes:effects op))))
+      ==
+    =.  state  (record-usage [%change our.bol %root id.act] usage.act citations.act bytes)
     [~ state]
       %fail-change
     =/  maybe-request  (~(get by changes.state) id.act)
@@ -4468,12 +4476,19 @@
 ::  names the work and its attempt; only a response for the current
 ::  attempt of a running record has any effect.
 ::
+::  Count published text and quotes, not provider framing or JSON escapes.
+::
 ++  record-usage
-  |=  [key=entity-key usage=(unit @ud)]
+  |=  [key=entity-key usage=(unit @ud) citations=(list evidence-citation) bytes=@ud]
   ^-  _state
   =/  job  (~(get by jobs.operating.state) key)
   ?~  job  state
-  (put-work key u.job(usage usage, checkpoint %output-received))
+  %+  put-work  key
+  %=  u.job
+    usage                  usage
+    consumed-output-bytes  (add bytes (citation-bytes:memory citations))
+    checkpoint             %output-received
+  ==
 ::
 ++  work-window
   |=  kind=entity-kind
@@ -4923,6 +4938,9 @@
         ?~  packet  (fail %packet-unavailable)
         ?^  entries.u.packet  (fail %toil-sources)
         =/  text  (prompt:ev u.packet evidence.state)
+        ::  A renewed watch sends the same request ID, not a new invocation.
+        =?  state  =(0 invocations.job)
+          (put-work key job(invocations 1, checkpoint %provider-started))
         :_  state
         ~[[%pass route %agent [our.bol %toil] %poke %toil-prompt !>([cid text `cid])]]
       ?.  ?=([%turn @ @ @ *] event)  [~ state]
