@@ -45,11 +45,43 @@ if [[ $work -ef $fixtures ]]; then
   echo "PARITY_DIR must not be the golden fixtures directory" >&2
   exit 2
 fi
-if [ ! -d "$fork/.git" ]; then
+
+reference=rslib/src/bin/seer_rwkv_reference.rs
+submodules=(ftl/core-repo ftl/qt-repo)
+require_clean_fork() {
+  local path changes hidden
+  # The parent's status alone omits ignored inputs inside submodules.
+  for path in . "${submodules[@]}"; do
+    [[ $path == . || -e "$fork/$path/.git" ]] || continue
+    # status skips assume-unchanged (lowercase) and skip-worktree (S) entries.
+    hidden=$(git -C "$fork/$path" ls-files -v | LC_ALL=C sed -n '/^[a-zS] /p')
+    if [ -n "$hidden" ]; then
+      printf 'Git cannot verify all tracked files in %s/%s:\n%s\n' "$fork" "$path" "$hidden" >&2
+      exit 1
+    fi
+    changes=$(git -C "$fork/$path" status --porcelain --untracked-files=all --ignored --ignore-submodules=none)
+    [ -n "$changes" ] || continue
+    # A previous run may have installed just this bin. Never overwrite edits.
+    if [[ $path == . && ( $changes == "?? $reference" || $changes == "!! $reference" ) &&
+          -f "$fork/$reference" && ! -L "$fork/$reference" ]] &&
+      cmp -s "$engine/parity/reference.rs" "$fork/$reference"; then
+      continue
+    fi
+    printf 'Refusing local changes in %s/%s; use a clean PARITY_DIR:\n%s\n' "$fork" "$path" "$changes" >&2
+    exit 1
+  done
+}
+
+# Check before switching commits or updating submodules, then check the
+# actual inputs to Cargo. A fresh --no-checkout clone has no worktree yet.
+if [ -e "$fork/.git" ]; then
+  require_clean_fork
+else
   git clone --quiet --filter=blob:none --no-checkout "$UPSTREAM" "$fork"
 fi
-git -C "$fork" checkout --quiet "$UPSTREAM_COMMIT"
-git -C "$fork" submodule update --quiet --init --depth 1 ftl/core-repo ftl/qt-repo
+git -C "$fork" checkout --quiet --no-overwrite-ignore "$UPSTREAM_COMMIT"
+git -C "$fork" submodule update --quiet --init --checkout --depth 1 "${submodules[@]}"
+require_clean_fork
 
 # Replace stale output links rather than truncating their targets.
 rm -f "$work/plan.json" "$work/reference-r.json.part"
@@ -57,7 +89,9 @@ rm -f "$work/plan.json" "$work/reference-r.json.part"
   >"$work/plan.json"
 
 # A bin, not an example: examples pull in the fork's dev-dependencies.
-cp -f "$engine/parity/reference.rs" "$fork/rslib/src/bin/seer_rwkv_reference.rs"
+if [ ! -e "$fork/$reference" ]; then
+  (set -C; cat "$engine/parity/reference.rs" >"$fork/$reference")
+fi
 rm -f "$work/reference-r.json"
 (
   cd "$fork"
@@ -74,6 +108,7 @@ mv -f "$work/reference-r.json.part" "$work/reference-r.json"
 if cmp -s "$work/reference-r.json" "$golden"; then
   echo "the fork's numbers equal the committed golden"
 elif [ -n "$replace" ]; then
+  require_clean_fork
   cp -f "$work/reference-r.json" "$golden"
   echo "replaced $golden"
 else

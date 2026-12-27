@@ -5,7 +5,7 @@
 // RWKV_ARTIFACT_OPTIONAL=1 they skip it instead, for a local run that
 // has not built them.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -137,6 +137,98 @@ test("parity refuses a work directory that aliases its golden fixtures", { skip 
   const failed = run(scratch);
   assert.equal(failed.status, 1, failed.stderr.toString());
   assert.equal(readFileSync(golden, "utf8"), "original");
+});
+
+test("parity reuses its generated bin but refuses local fork changes before checkout or --replace", { skip }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rwkv parity "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const work = join(root, "work");
+  const checkout = join(work, "anki");
+  const env = {
+    PATH: process.env.PATH, HOME: root, TMPDIR: root, GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "file",
+    PARITY_DIR: work, PROTOC: "protoc", RWKV_WEIGHTS: resolve(dir, "weights.bin"),
+  };
+  const git = (cwd, ...args) => execFileSync("git", [
+    "-c", "user.name=Parity", "-c", "user.email=parity@example.invalid", ...args,
+  ], { cwd, env, encoding: "utf8" }).trim();
+  const locales = join(root, "locales");
+  mkdirSync(locales);
+  git(locales, "init", "-q");
+  writeFileSync(join(locales, "text.ftl"), "original");
+  writeFileSync(join(locales, ".gitignore"), "local.ftl\n");
+  git(locales, "add", ".");
+  git(locales, "commit", "-qm", "Locales");
+
+  const runtime = "rslib/src/bin/runtime.rs";
+  mkdirSync(join(checkout, "rslib/src/bin"), { recursive: true });
+  mkdirSync(join(checkout, ".cargo"));
+  git(checkout, "init", "-q");
+  writeFileSync(join(checkout, runtime), "original");
+  writeFileSync(join(checkout, ".gitignore"), ".cargo/config.toml\n");
+  for (const name of ["core", "qt"]) git(checkout, "submodule", "add", "-q", locales, `ftl/${name}-repo`);
+  git(checkout, "add", ".");
+  git(checkout, "commit", "-qm", "Fork");
+  const pin = git(checkout, "rev-parse", "HEAD");
+  git(checkout, "config", "status.showUntrackedFiles", "no");
+  git(checkout, "config", "submodule.ftl/core-repo.ignore", "all");
+
+  const engine = join(root, "rwkv-engine");
+  const golden = join(engine, "tests/fixtures/reference-r.json");
+  mkdirSync(join(engine, "tests/fixtures"), { recursive: true });
+  mkdirSync(join(engine, "parity"));
+  symlinkSync(new URL(".", import.meta.url), join(root, "tools"));
+  const script = join(engine, "parity/run.sh");
+  writeFileSync(script, readFileSync(new URL("../rwkv-engine/parity/run.sh", import.meta.url), "utf8")
+    .replace(/^UPSTREAM_COMMIT=.*/m, `UPSTREAM_COMMIT=${pin}`));
+  const source = new URL("../rwkv-engine/parity/reference.rs", import.meta.url);
+  copyFileSync(source, join(engine, "parity/reference.rs"));
+  const run = (editDuringTest = "") => spawnSync("bash", ["-c", `
+    cargo() {
+      echo "$*" >>"$PARITY_DIR/cargo.log"
+      if [[ $1 == test && -n $EDIT ]]; then echo changed >"$EDIT"; fi
+      echo scores
+    }
+    export -f cargo
+    bash "$1" --replace
+  `, "parity", script], { env: { ...env, EDIT: editDuringTest }, encoding: "utf8" });
+
+  const generated = "rslib/src/bin/seer_rwkv_reference.rs";
+  writeFileSync(golden, "scores\n");
+  for (let i = 0; i < 2; i++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(checkout, generated)), readFileSync(source));
+  }
+  rmSync(join(work, "cargo.log"));
+  git(checkout, "checkout", "-qb", "local");
+  writeFileSync(golden, "keep");
+  for (const [path, stage, flag] of [
+    [runtime], [runtime, true], [runtime, false, "assume-unchanged"], [runtime, false, "skip-worktree"],
+    ["ftl/core-repo/text.ftl"], ["ftl/qt-repo/local.ftl"], ["rslib/src/bin/extra.rs"],
+    [".cargo/config.toml"], [generated],
+  ]) {
+    const file = join(checkout, path);
+    const previous = existsSync(file) ? readFileSync(file) : null;
+    if (flag) git(checkout, "update-index", `--${flag}`, path);
+    writeFileSync(file, "local edit");
+    if (stage) git(checkout, "add", path);
+    const result = run();
+    assert.equal(result.status, 1, `${path} (${flag ?? (stage ? "staged" : "modified")}): ${result.stderr}`);
+    assert.equal(existsSync(join(work, "cargo.log")), false);
+    assert.equal(readFileSync(golden, "utf8"), "keep");
+    assert.equal(git(checkout, "symbolic-ref", "--short", "HEAD"), "local");
+    assert.equal(readFileSync(file, "utf8"), "local edit");
+    if (stage) assert.equal(git(checkout, "show", `:${path}`), "local edit");
+    if (previous) writeFileSync(file, previous);
+    else rmSync(file);
+    if (stage) git(checkout, "add", path);
+    if (flag) git(checkout, "update-index", `--no-${flag}`, path);
+  }
+
+  const late = run(join(checkout, runtime));
+  assert.equal(late.status, 1, late.stderr);
+  assert.equal(readFileSync(join(checkout, runtime), "utf8"), "changed\n");
+  assert.equal(readFileSync(golden, "utf8"), "keep");
 });
 
 async function quiet(fn) {
