@@ -578,10 +578,6 @@
             ;input(type "hidden", name "work-owner", value (scow %p owner.key));
             ;input(type "hidden", name "work-scope", value (trip scope.key));
             ;input(type "hidden", name "work-id", value (trip id.key));
-            ;input(type "hidden", name "work-attempt", value (scow %ud attempt.work));
-            ;+  =/  ver  (~(get by versions.control) key)
-                ?~  ver  ;span.hidden;
-                ;input(type "hidden", name "content-revision", value (scow %ud content-revision.u.ver));
             ;*  ?:  ?=(%stack -.page)
                   (context-return-fields [%stack owner.page name.page ~])
                 ?:  ?=(%stack-browse -.page)
@@ -2203,6 +2199,20 @@
                     || !d.target.id.startsWith("questions-")) { return; }
                   const page = document.createElement("template");
                   page.innerHTML = d.serverResponse;
+                  function refreshVersion(current, updated, action) {
+                    const selector = 'form[action="/apps/seer/actions/' + action + '"]';
+                    const fields = current.querySelector(selector)?.elements;
+                    const fresh = updated.querySelector(selector)?.elements;
+                    if (!fields || !fresh) return;
+                    for (const key of ["owner", "stack", "item"]) {
+                      if (fields.namedItem(key)?.value !== fresh.namedItem(key)?.value) return;
+                    }
+                    for (const key of ["incarnation", "content-revision"]) {
+                      const field = fields.namedItem(key);
+                      const next = fresh.namedItem(key);
+                      if (field && next) field.value = next.value;
+                    }
+                  }
                   const session = d.target.closest("[data-review]");
                   if (session) {
                     const card = session.querySelector("[data-review-card]");
@@ -2214,8 +2224,12 @@
                       d.target.setAttribute("hx-select-oob", "#review-count");
                       d.target = session;
                       d.selectOverride = "#session";
-                    } else if (card.querySelector(".flip").dataset.persist !==
-                               next.querySelector(".flip").dataset.persist) {
+                      return;
+                    }
+                    refreshVersion(session, page.content, "ask-card");
+                    refreshVersion(session, page.content, "delete-item");
+                    if (card.querySelector(".flip").dataset.persist !==
+                        next.querySelector(".flip").dataset.persist) {
                       card.replaceWith(next);
                       htmx.process(next);
                     }
@@ -2224,6 +2238,9 @@
                   const item = d.target.closest(".item");
                   const updated = page.content.getElementById(d.target.id)?.closest(".item");
                   if (!updated) { return; }
+                  refreshVersion(item, updated, "ask-card");
+                  refreshVersion(item, updated, "delete-item");
+                  refreshVersion(document, page.content, "delete-stack");
                   for (const selector of [".item-copy", ".card-content"]) {
                     const current = item.querySelector(selector);
                     const replacement = updated.querySelector(selector);

@@ -1267,12 +1267,7 @@
       %-  need
       %-  (soft entity-key)
       [(slav %tas (form-got fields 'work-kind')) (slav %p (form-got fields 'work-owner')) (slug-reference (form-got fields 'work-scope')) (slug-reference (form-got fields 'work-id'))]
-    %:  apply-web-action(form-fence (submitted-version 'work-attempt'))
-      eyre-id
-      [%cancel-work key]
-      (form-return fields)
-      `'Work cancelled. Later results will not be applied.'
-    ==
+    (apply-web-action eyre-id [%cancel-work key] (form-return fields) `'Work cancelled. Later results will not be applied.')
       [[~ [%apps %seer %actions %archive-orphan-contexts ~]] ~]
     (apply-web-action eyre-id [%archive-orphan-contexts ~] [%settings ~] `'Unlinked sources archived. History is retained.')
       [[~ [%apps %seer %actions %collect-retained ~]] ~]
@@ -3438,14 +3433,6 @@
     ?.  =(our.bol owner.work.act)  (fail-action %unauthorized %wrong-owner)
     =/  job  (~(get by jobs.operating.state) work.act)
     ?~  job  (fail-action %blocked %work-not-found)
-    ::  queued retries can still carry the previous attempt until dispatch.
-    =/  ver  (~(get by versions.operating.state) work.act)
-    ?:  ?&  ?=(^ form-fence)
-            ?|  ?=(~ ver)
-                !=(u.form-fence (jam [(scot %ud attempt.u.job) (scot %ud content-revision.u.ver)]))
-            ==
-        ==
-      (fail-action %conflict %stale-form)
     ::  Captures and proposals await a decision, not a transport.
     ?.  ?=(?(%question %change %context %login) kind.work.act)
       (fail-action %blocked %action-not-applicable)

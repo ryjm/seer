@@ -5340,13 +5340,6 @@
   =/  ver  (need (peek-version core key))
   (crip "&incarnation={(scow %ud incarnation.ver)}&content-revision={(scow %ud content-revision.ver)}")
 ::
-++  cancel-query
-  |=  [core=agent:gall kind=entity-kind id=@tas]
-  ^-  @t
-  =/  job  (need (peek-work core kind %root id))
-  =/  ver  (need (peek-version core kind ~zod %root id))
-  (crip "&work-attempt={(scow %ud attempt.job)}&content-revision={(scow %ud content-revision.ver)}")
-::
 ++  post-form
   |=  [core=agent:gall route=@t fields=@t]
   ^-  [receipt=operation-receipt res=simple-payload:http cards=(list card:agent:gall) core=agent:gall]
@@ -5426,28 +5419,26 @@
     (expect-eq !>(1) !>((lent (requests cards.fresh))))
   ==
 ::
-++  test-retry-and-cancel-honor-the-original-request
+++  test-retry-rechecks-only-edit-subjects
   ^-  tang
-  =/  core  core:connected-question
-  =/  failed  +:(arvo core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
-  =/  changed  (do failed [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
-  =/  retry  (post-form changed 'retry-card-question' 'return=review&owner=~zod&stack=s1&question-id=q1')
-  =/  next  (do failed [%retry-card-question %q1])
-  =/  cancel
-    |=  shown=agent:gall
-    =/  fields  'return=review&work-kind=question&work-owner=~zod&work-scope=root&work-id=q1'
-    (post-form next 'cancel-work' (cat 3 fields (cancel-query shown %question %q1)))
-  =/  stale  (cancel core)
-  =/  fresh  (cancel next)
+  =/  core  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  retry
+    |=  mode=assistant-mode
+    =/  sent  (do core [%ask-card %q1 ~zod %s1 %c1 mode profile 'Explain' ~ 65.536 32.768])
+    =/  failed  +:(arvo sent (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+    =/  changed  (do failed [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
+    (post-form changed 'retry-card-question' 'return=review&owner=~zod&stack=s1&question-id=q1')
+  =/  edit  (retry %edit)
+  =/  ask  (retry %ask)
+  =/  question  (~(got by questions:(peek-ai core.ask)) %q1)
+  =/  packet  (~(got by packets.evidence:(peek-ai core.ask)) (need packet.question))
   ;:  weld
-    (expect-eq !>([%conflict %content-conflict]) !>([status.receipt.retry reason.receipt.retry]))
-    (expect-eq !>(~) !>((requests cards.retry)))
-    (expect-eq !>(questions:(peek-ai changed)) !>(questions:(peek-ai core.retry)))
-    (expect-eq !>(%stale-form) !>(reason.receipt.stale))
-    (expect-eq !>(~) !>((cancels cards.stale)))
-    (expect-eq !>(%running) !>(execution:(need (peek-work core.stale %question %root %q1))))
-    (expect-eq !>(%ok) !>(status.receipt.fresh))
-    (expect-eq !>(~[(request-wire %question %q1 2)]) !>((cancels cards.fresh)))
+    (expect-eq !>([%conflict %content-conflict]) !>([status.receipt.edit reason.receipt.edit]))
+    (expect-eq !>(~) !>((requests cards.edit)))
+    (expect-eq !>(%ok) !>(status.receipt.ask))
+    (expect-eq !>(1) !>((lent (requests cards.ask))))
+    (expect-eq !>(['Changed' 'new' 'text']) !>([title front back]:request.packet))
   ==
 ::
 ++  test-sharing-form-keeps-revocation
@@ -5494,11 +5485,10 @@
     =/  receipt  receipt:(post-form core -.act (cat 3 fields '&return=inbox'))
     ?.  =(-.act action.receipt)  'wrong-action'
     (scot %tas status.receipt)
-  =/  cancel  (cat 3 'work-kind=context&work-owner=~zod&work-scope=root&work-id=1web' (cancel-query core %context web))
   =/  discard  (cat 3 'capture=2cap&proposals-digest=' (scot %ux (shax (jam ~))))
   ;:  weld
     (expect-eq !>('ok') !>((post [%rename-context-source web 'New'] 'context-id=1web&label=New')))
-    (expect-eq !>('ok') !>((post [%cancel-work [%context ~zod %root web]] cancel)))
+    (expect-eq !>('ok') !>((post [%cancel-work [%context ~zod %root web]] 'work-kind=context&work-owner=~zod&work-scope=root&work-id=1web')))
     (expect-eq !>('ok') !>((post [%discard-capture cap] discard)))
     (expect-eq !>('ok') !>((post [%reject-change plan] 'change-id=3plan')))
   ==
@@ -6752,8 +6742,6 @@
     =/  form  (scag end rest)
     :-  ?&  ?=(^ (find "name=\"owner\" value=\"~zod\"" form))
             ?=(^ (find "name=\"stack\" value=\"s1\"" form))
-            ?=(^ (find "name=\"work-attempt\" value=\"" form))
-            ?=(^ (find "name=\"content-revision\" value=\"" form))
             ?=(~ (find "name=\"return\" value=\"inbox\"" form))
         ==
     $(html (slag end rest))
