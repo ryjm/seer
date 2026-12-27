@@ -2204,14 +2204,12 @@
                     const fields = current.querySelector(selector)?.elements;
                     const fresh = updated.querySelector(selector)?.elements;
                     if (!fields || !fresh) return;
-                    for (const key of ["owner", "stack", "item"]) {
+                    for (const key of ["owner", "stack", "item", "incarnation"]) {
                       if (fields.namedItem(key)?.value !== fresh.namedItem(key)?.value) return;
                     }
-                    for (const key of ["incarnation", "content-revision"]) {
-                      const field = fields.namedItem(key);
-                      const next = fresh.namedItem(key);
-                      if (field && next) field.value = next.value;
-                    }
+                    const field = fields.namedItem("content-revision");
+                    const next = fresh.namedItem("content-revision");
+                    if (field && next) field.value = next.value;
                   }
                   const session = d.target.closest("[data-review]");
                   if (session) {
