@@ -5,6 +5,7 @@
 // cookie fields of ~/.config/seer/ai-bridge.json.
 // Exit: 0 aligned, 1 contract drift, 2 connectivity/configuration failure.
 
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -278,6 +279,8 @@ async function main() {
   }
 }
 
-if (fileURLToPath(import.meta.url) === process.argv[1]) {
+// Older Node releases lack import.meta.main and keep the invocation symlink in argv.
+if (import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   process.exitCode = await main();
 }
