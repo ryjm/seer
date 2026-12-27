@@ -1749,13 +1749,8 @@
                       open[t.getAttribute("data-persist")] = t.open;
                     }
                   }, true);
-                  // htmx puts a page back from its history cache with no
-                  // swap event, and with the markup it was left with, an
-                  // open back included. A back is open there only if the
-                  // page before had the same card at the same revision open.
+                  // history restores skip the normal swap event.
                   document.addEventListener("htmx:historyRestore", function () {
-                    // Cached markup keeps disabled fields and file status,
-                    // not the live selection or the file itself.
                     qa("[data-context-form]").forEach(function (form) {
                       var input = form.querySelector("[data-context-file]");
                       if (input) { loadContextFile(input); }
@@ -2053,8 +2048,17 @@
                 });
                 '''
         ;script:'''
+                // back must fetch current evidence, including after a purge.
+                htmx.config.historyCacheSize = 0;
+                function clearHistoryCache() {
+                  try { localStorage.removeItem("htmx-history-cache"); } catch (_) {}
+                }
+                clearHistoryCache();
                 document.addEventListener("htmx:afterRequest", function (e) {
                   var d = e.detail;
+                  if (d.successful && d.pathInfo.requestPath === "/apps/seer/actions/purge-evidence") {
+                    clearHistoryCache();
+                  }
                   // Transport errors have status zero and no failed flag.
                   // A lost reply does not mean the action was rejected.
                   if (d.requestConfig.verb !== "post"
