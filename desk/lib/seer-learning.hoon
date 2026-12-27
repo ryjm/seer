@@ -263,6 +263,7 @@
   =/  candidates  (fall (~(get by candidate-index.store) mark) *(set @ux))
   =/  prior  (latest-artifact candidates store)
   =/  id=@ux  (shax (jam [our signature]))
+  =?  id  (~(has by artifacts.store) id)  (shax (jam [our signature artifact-count.store]))
   =/  staged  draft(artifact `id)
   ::  Catalog origins are not retained generation metadata.
   =/  retained  staged(created-by provider.profile.req)
@@ -359,6 +360,8 @@
         =(subject.request.packet subject.u.old)
     ==
   =/  id=@ux  (shax (jam [our signature]))
+  ::  a collected signature can be recorded again without replacing its tombstone.
+  =?  id  (~(has by artifacts.store) id)  (shax (jam [our signature artifact-count.store]))
   =/  artifact=learning-artifact
     %*  .  *learning-artifact
       id            id
@@ -744,6 +747,7 @@
           retain-after=@da
           keep-packets=(set @ux)
           keep-snapshots=(set @ux)
+          keep-artifacts=(set @ux)
           evidence=evidence-state
           store=learning-state
       ==
@@ -751,11 +755,59 @@
   ::  Explicit maintenance only. Future cutoffs cannot retire current work.
   =.  retain-after  (min now retain-after)
   =/  artifacts  ~(val by artifacts.store)
-  =/  reachable
+  ::  follow prior links from live records and recent artifacts before
+  ::  deciding which bodies can release their packets.
+  =/  roots
+    %+  weld  ~(tap in keep-artifacts)
+    %+  murn  artifacts
+    |=  a=learning-artifact
+    ^-  (unit @ux)
+    ?.  ?|  (gte created-at.a retain-after)
+            ?&(?=(^ packet.a) (~(has in keep-packets) u.packet.a))
+        ==
+      ~
+    `id.a
+  =/  kept=(set @ux)
+    =/  seen=(set @ux)  ~
     |-
-    ?~  artifacts  [keep-packets keep-snapshots]
+    ?~  roots  seen
+    ?:  (~(has in seen) i.roots)  $(roots t.roots)
+    =.  seen  (~(put in seen) i.roots)
+    =/  row  (~(get by artifacts.store) i.roots)
+    ?~  row  $(roots t.roots)
+    ?~  prior.u.row  $(roots t.roots)
+    $(roots [u.prior.u.row t.roots])
+  =^  reachable  store
+    |-
+    ?~  artifacts  [[keep-packets keep-snapshots] store]
     =/  artifact  i.artifacts
     ?.  available.artifact  $(artifacts t.artifacts)
+    ?.  (~(has in kept) id.artifact)
+      =/  quotes
+        (turn citations.artifact |=(cite=evidence-citation cite(quote '')))
+      =/  next  artifact(available %.n, objective '', draft ~, text '', citations quotes, reason ~)
+      =.  stored-bytes.store  (sub stored-bytes.store (artifact-bytes artifact))
+      =.  artifacts.store  (~(put by artifacts.store) id.artifact next)
+      =.  signatures.store  (~(del by signatures.store) signature.artifact)
+      =/  bucket  (fall (~(get by scope-index.store) scope.artifact) *(set @ux))
+      =.  bucket  (~(del in bucket) id.artifact)
+      =.  scope-index.store
+        ?~  bucket  (~(del by scope-index.store) scope.artifact)
+        (~(put by scope-index.store) scope.artifact bucket)
+      ?:  ?=(%proposal kind.artifact)
+        ?~  draft.artifact  $(artifacts t.artifacts)
+        =/  mark=learning-key  [owner.artifact stack.u.draft.artifact fingerprint.artifact]
+        =/  candidates  (fall (~(get by candidate-index.store) mark) *(set @ux))
+        =.  candidates  (~(del in candidates) id.artifact)
+        =.  candidate-index.store
+          ?~  candidates  (~(del by candidate-index.store) mark)
+          (~(put by candidate-index.store) mark candidates)
+        $(artifacts t.artifacts)
+      ?~  input-digest.artifact  $(artifacts t.artifacts)
+      =/  key  [scope.artifact kind.artifact u.input-digest.artifact]
+      =?  input-index.store  =(`id.artifact (~(get by input-index.store) key))
+        (~(del by input-index.store) key)
+      $(artifacts t.artifacts)
     =?  keep-packets  ?=(^ packet.artifact)
       (~(put in keep-packets) (need packet.artifact))
     =.  keep-snapshots

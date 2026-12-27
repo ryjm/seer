@@ -1,5 +1,5 @@
 /-  *seer
-/+  *test, ev=seer-evidence
+/+  *test, ev=seer-evidence, memory=seer-learning
 |%
 ++  fixed-now  ~2026.9.4
 ++  source
@@ -34,6 +34,52 @@
   (~(got by p.value) key)
 ++  published
   (publish-snapshot:ev ~zod fixed-now source 'aéz' %full 'local note' ~ %note *evidence-state)
+++  test-collect-unused-explanations
+  ^-  tang
+  =/  req  %*(. request selections ~)
+  =/  built  (build-packet:ev ~zod fixed-now req ~ *evidence-state)
+  =/  packet  packet.built
+  =/  first  (record-explanation:memory ~zod fixed-now packet 'Answer' ~ %explanation *learning-state store.built ~)
+  =/  id  (need id.first)
+  =/  now  (add fixed-now ~d31)
+  =/  cutoff  (sub now ~d30)
+  =/  recent  (collect-unused:memory now fixed-now ~ ~ ~ store.built store.first)
+  =/  pinned  (collect-unused:memory now cutoff (silt ~[id.packet]) ~ ~ store.built store.first)
+  =/  collected  (collect-unused:memory now cutoff ~ ~ ~ store.built store.first)
+  =/  retired  (~(got by artifacts.store.collected) id)
+  =/  fresh  (build-packet:ev ~zod now req ~ evidence.collected)
+  =/  again  (record-explanation:memory ~zod now packet.fresh 'Answer' ~ %explanation store.collected store.fresh ~)
+  =/  reused  (find-reusable:memory packet.fresh ~ store.fresh ~ store.again)
+  ;:  weld
+    (expect-eq !>(1) !>((live-packets:ev store.built)))
+    (expect-eq !>(store.first) !>(store.recent))
+    (expect-eq !>(store.first) !>(store.pinned))
+    (expect-eq !>([%.n '' '']) !>([available objective text]:retired))
+    (expect-eq !>(0) !>(stored-bytes.store.collected))
+    (expect-eq !>(0) !>((live-packets:ev evidence.collected)))
+    (expect-eq !>(~) !>(error.again))
+    (expect-eq !>(1) !>((live-artifacts:memory store.again)))
+    (expect-eq !>('Answer') !>(text:(need reused)))
+    (expect-eq !>(retired) !>((~(got by artifacts.store.again) id)))
+  ==
+::
+++  test-collection-keeps-artifact-history
+  ^-  tang
+  =/  req  %*(. request selections ~)
+  =/  a  (build-packet:ev ~zod fixed-now req ~ *evidence-state)
+  =/  b  (build-packet:ev ~zod (add fixed-now ~s1) req ~ store.a)
+  =/  c  (build-packet:ev ~zod (add fixed-now ~s2) req ~ store.b)
+  =/  first  (record-explanation:memory ~zod fixed-now packet.a 'One' ~ %explanation *learning-state store.c ~)
+  =/  second  (record-explanation:memory ~zod (add fixed-now ~s1) packet.b 'Two' ~ %explanation store.first store.c ~)
+  =/  third  (record-explanation:memory ~zod (add fixed-now ~s2) packet.c 'Three' ~ %explanation store.second store.c ~)
+  =/  kept
+    (collect-unused:memory (add fixed-now ~d31) (add fixed-now ~d1) ~ ~ (silt ~[(need id.third)]) store.c store.third)
+  ;:  weld
+    (expect-eq !>(3) !>((live-artifacts:memory store.kept)))
+    (expect-eq !>(3) !>((live-packets:ev evidence.kept)))
+    (expect-eq !>(store.third) !>(store.kept))
+  ==
+::
 ::  A contract revision changes the provider-bound input and packet identity,
 ::  even when the request and evidence bytes are otherwise identical.
 ++  test-prompt-version-binds-packet-identity

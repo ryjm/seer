@@ -1293,21 +1293,22 @@
       %unshare-clay-context    control
       %fetch-remote-manifest   control
       %cancel-work             control
-      %import-account          control
       %rotate-account          control
       %fail-renewal            control
-      %clear-account           control
       %refresh-catalog         control
       %collect-retained        control
       %retire-operation-epoch  control
-      %purge-evidence
-    =/  context-rows  ~(key by contexts.data.before)
+      ?(%purge-evidence %import-account %clear-account)
+    =/  purge  =(%purge-evidence -.act)
+    =/  context-rows  ?:(purge ~(key by contexts.data.before) ~)
+    =/  login-rows  ?:(purge ~ ~(key by logins.before))
     =/  question-rows  ~(key by questions.data.before)
     =/  change-rows  ~(key by changes.data.before)
-    =/  capture-rows  ~(tap by captures.data.before)
+    =/  capture-rows  ?:(purge ~(tap by captures.data.before) ~)
     =/  keys=(list entity-key)
       ;:  weld
         (turn ~(tap in context-rows) |=(id=@tas ^-(entity-key [%context owner %root id])))
+        (turn ~(tap in login-rows) |=(id=@tas ^-(entity-key [%login owner %root id])))
         (turn ~(tap in question-rows) |=(id=@tas ^-(entity-key [%question owner %root id])))
         (turn ~(tap in change-rows) |=(id=@tas ^-(entity-key [%change owner %root id])))
       ==

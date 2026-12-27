@@ -4632,17 +4632,19 @@
                 ;summary: Error details
                 ;p.readable-text: {(trip response.request)}
               ==
-              ;p.muted: Check the request activity before trying again. A second request may incur another charge.
+              ;+  ?:  =('evidence-purged' response.request)  ;span.hidden;
+                  ;p.muted: Check the request activity before trying again. A second request may incur another charge.
               ;+  ?:  =(%toil provider.profile.request)  ;span.hidden;
                   (work-context-panel [%change change-id])
               ;div.decision-row(data-key-actions "")
-                ;form.inline
-                  =method   "post"
-                  =action   "/apps/seer/actions/retry-change"
-                  =hx-post  "/apps/seer/actions/retry-change"
-                  ;input(type "hidden", name "change-id", value change-tape);
-                  ;button.secondary(type "submit"): Try again
-                ==
+                ;+  ?:  =('evidence-purged' response.request)  ;span.hidden;
+                    ;form.inline
+                      =method   "post"
+                      =action   "/apps/seer/actions/retry-change"
+                      =hx-post  "/apps/seer/actions/retry-change"
+                      ;input(type "hidden", name "change-id", value change-tape);
+                      ;button.secondary(type "submit"): Try again
+                    ==
                 ;form.inline
                   =method   "post"
                   =action   "/apps/seer/actions/reject-change"
@@ -6751,19 +6753,21 @@
               ;summary: Error details
               ;p.readable-text: {(trip response.job)}
             ==
-            ;p.muted: Check the request activity before trying again. A second request may incur another charge.
+            ;+  ?:  =('evidence-purged' response.job)  ;span.hidden;
+                ;p.muted: Check the request activity before trying again. A second request may incur another charge.
             ;div.item-actions
-              ;form.inline
-                =method   "post"
-                =action   "/apps/seer/actions/retry-card-question"
-                =hx-post  "/apps/seer/actions/retry-card-question"
-                =hx-swap  "outerHTML"
-                ;input(type "hidden", name "question-id", value question-tape);
-                ;input(type "hidden", name "owner", value (scow %p owner.job));
-                ;input(type "hidden", name "stack", value (tas-tape stack.job));
-                ;input(type "hidden", name "return", value (trip return));
-                ;button.secondary(type "submit"): Try again
-              ==
+              ;+  ?:  =('evidence-purged' response.job)  ;span.hidden;
+                  ;form.inline
+                    =method   "post"
+                    =action   "/apps/seer/actions/retry-card-question"
+                    =hx-post  "/apps/seer/actions/retry-card-question"
+                    =hx-swap  "outerHTML"
+                    ;input(type "hidden", name "question-id", value question-tape);
+                    ;input(type "hidden", name "owner", value (scow %p owner.job));
+                    ;input(type "hidden", name "stack", value (tas-tape stack.job));
+                    ;input(type "hidden", name "return", value (trip return));
+                    ;button.secondary(type "submit"): Try again
+                  ==
               ;form.inline
                 =method   "post"
                 =action   "/apps/seer/actions/delete-card-question"
