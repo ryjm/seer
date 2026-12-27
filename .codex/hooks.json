@@ -18,7 +18,7 @@
       {
         "hooks": [
           {
-            "command": "br ready --limit 5",
+            "command": "root=$(git rev-parse --show-toplevel) && BEADS_DIR=\"$root/.beads\" br ready --limit 5",
             "statusMessage": "Loading Beads context",
             "type": "command"
           }
