@@ -4056,6 +4056,8 @@
     ?~  packet  (block-question question %packet-unavailable)
     =/  error  (question-subject-error question u.packet versions.operating.state)
     ?^  error  (block-question question u.error)
+    =/  edit-error  ?:(=(%edit mode.question) (edit-subject-error u.packet) ~)
+    ?^  edit-error  (fail-action %conflict u.edit-error)
     =/  old  (~(get by jobs.operating.state) [%question our.bol %root id.act])
     =/  next-attempt  ?~(old 1 +(attempt.u.old))
     %:  prepare-question
