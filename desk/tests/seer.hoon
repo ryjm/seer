@@ -641,10 +641,13 @@
           [method=method:http url=@t headers=header-list:http body=(unit octs)]
       ==
   ^-  [res=simple-payload:http cards=(list card:agent:gall) core=agent:gall]
-  =/  shell  ~(. seer-agent (eyre-bowl src.who 'blob'))
-  =/  agent  +:(on-load:shell on-save:core)
   =/  request=inbound-request:eyre
     %*(. *inbound-request:eyre authenticated authed.who, request [method url headers body])
+  (exchange-in version (agent-via core (eyre-bowl src.who 'blob')) request)
+::
+++  exchange-in
+  |=  [version=@ud agent=agent:gall request=inbound-request:eyre]
+  ^-  [res=simple-payload:http cards=(list card:agent:gall) core=agent:gall]
   =/  res  (browser-poke version agent 'blob' request)
   =/  facts=(list cage)
     %+  murn  -.res
@@ -1817,6 +1820,14 @@
   |=  st=seer-state
   ^-  agent:gall
   +:(on-load:~(. seer-agent bol) !>([%3 st]))
+::  load a legacy stack without admitting its rows through a new command
+::
+++  load-stack
+  |=  [core=agent:gall stk=stack]
+  ^-  agent:gall
+  =/  st  (saved core)
+  (load-state st(stacks (~(put by stacks.st) name.stk stk)))
+::
 ::  +reference-live-ids: the ids of the live revlog as the two-pass
 ::  replay states them: each card's run from its last %learn, kept when
 ::  the card is an item of one of our stacks whose last-review is the
@@ -2122,7 +2133,7 @@
     =/  st  (saved core)
     %-  en-xml:html
     %:  render:index
-      ~zod  stacks.st  stack-subs.st  ~  ~  ~  *evidence-state  ~  ~  ~  (peek-queue core)  ~
+      ~zod  ~  stacks.st  stack-subs.st  ~  ~  ~  *evidence-state  ~  ~  ~  (peek-queue core)  ~
       page  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
     ==
   =/  check
@@ -2164,7 +2175,7 @@
     =/  html
       %-  en-xml:html
       %:  render:index
-        ~zod  (malt ~[[%s1 parent]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~[[~zod %s1 %c1]]  `'revision'
+        ~zod  ~  (malt ~[[%s1 parent]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~[[~zod %s1 %c1]]  `'revision'
         [%review ~]  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  loader
       ==
     =/  tag  "class=\"interval\">"
@@ -2320,13 +2331,42 @@
     (expect-eq !>(~zod) !>(owner.p.info.kept-stack))
     (expect-eq !>(learned(author.content ~zod)) !>(kept-item))
     (expect-eq !>(fresh(author.content ~zod)) !>(reset-item))
-    (expect-eq !>(learned) !>((~(got by review-items.kept-stack) %c1)))
-    (expect-eq !>(fresh) !>((~(got by review-items.reset-stack) %c1)))
+    (expect-eq !>(kept-item) !>((~(got by review-items.kept-stack) %c1)))
+    (expect-eq !>(reset-item) !>((~(got by review-items.reset-stack) %c1)))
     (expect-eq !>(.2.5) !>(ease.learn.reset-item))
     (expect-eq !>(~s0) !>(`@dr`interval.learn.reset-item))
     (expect-eq !>(0) !>(`@`box.learn.reset-item))
     (expect-eq !>(~) !>(last-review.reset-item))
   ==
+::
+++  test-copy-stack-grades-the-local-head
+  ^-  tang
+  =/  source  (need (peek-stack stack-feed-peer %shared))
+  =/  row  (~(got by items.source) %c1)
+  =.  review-items.source  (~(del by review-items.source) %c2)
+  =/  core  +:(on-agent:ag /import/~nec/shared [%fact %seer-stack !>(source)])
+  =/  stray  source(review-items (~(put by review-items.source) %gone row(name %gone)))
+  =/  extra  (follow-stack core stray)
+  =/  check
+    |=  keep=?
+    ^-  tang
+    =/  local  (do core [%copy-stack ~nec %shared keep])
+    =/  queued  (peek-queue local)
+    =/  sent  (answer-form local 'local' (snag 0 queued) 'good' `(head-revision-of local))
+    =/  after  (need (peek-stack core.sent %shared))
+    =/  graded  (~(got by items.after) %c1)
+    ;:  weld
+      (expect-eq !>(`(list review)`~[[~zod %shared %c1]]) !>(queued))
+      (expect-eq !>(queued) !>((peek-queue (do extra [%copy-stack ~nec %shared keep]))))
+      (expect-eq !>(200) !>((status res.sent)))
+      (expect-eq !>(`fixed-now) !>(last-review.graded))
+      (expect-eq !>(1) !>(`@`box.learn.graded))
+      (expect-eq !>(~) !>((peek-queue core.sent)))
+      (expect-eq !>(1) !>((lent (review-timers cards.sent))))
+      (expect-eq !>(0) !>((copies cards.sent)))
+      (expect-eq !>(source) !>((followed core.sent)))
+    ==
+  (weld (check %.y) (check %.n))
 ::
 ++  test-copy-stack-keeps-local-learning-on-redacted-snapshot
   ^-  tang
@@ -5443,7 +5483,7 @@
   =/  html
     %-  en-xml:html
     %:  render:index
-      ~zod  (malt ~[[%s1 stack]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~  ~
+      ~zod  ~  (malt ~[[%s1 stack]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~  ~
       [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
     ==
   (expect-eq !>(%.y) !>(?=(^ (find "<option value=\"file\" disabled" html))))
@@ -5466,7 +5506,7 @@
     =/  html
       %-  en-xml:html
       %:  render:index
-        ~zod  stacks  ~  ~  ~  contexts  *evidence-state  ~  ~  ~  ~  ~
+        ~zod  ~  stacks  ~  ~  ~  contexts  *evidence-state  ~  ~  ~  ~  ~
         [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
       ==
     :-  ?=(^ (find "action=\"/apps/seer/actions/retry-context-source\"" html))
@@ -5498,7 +5538,7 @@
     =/  html
       %-  en-xml:html
       %:  render:index
-        ~zod  stacks  ~  ~  ~  contexts  store.result  ~  ~  ~  ~  ~
+        ~zod  ~  stacks  ~  ~  ~  contexts  store.result  ~  ~  ~  ~  ~
         [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
       ==
     :-  ?=(^ (find "name=\"locator\" value=\"{expected}\"" html))
@@ -5554,7 +5594,7 @@
     =/  html
       %-  en-xml:html
       %:  render:index
-        ~zod  stacks  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~  ~
+        ~zod  ~  stacks  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~  ~
         page  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
       ==
     ?=(^ (find "aria-current=\"page\" href=\"/apps/seer/stacks\"" html))
@@ -5582,6 +5622,30 @@
     (do core [%stage-card %cap %p1 %s1 %c1 'Card' 'front' 'back' 'Reason' 'Source' 'Owner' 'Goal' 'Claim' 'New' 'Caveat' packet.session ~[[(need snapshot.source) 0 6 'Source']] fences])
   =/  digest  (shax (jam [~zod ~[[%create-card %s1 %c1 'Card' 'front' 'back' '' '' '']] fences]))
   [core digest]
+::
+++  test-proposal-warns-live-stack-watchers
+  ^-  tang
+  =/  core  core:staged-proposal
+  =/  peer  (agent-via core %*(. bol src ~nec, sap ~))
+  =/  watched  +:(on-watch:peer /stack/s1)
+  ::  gall records the accepted watch in the next request's bowl
+  ::
+  =/  bowl  (eyre-bowl ~zod 'blob')
+  =/  warns
+    |=  feed=path
+    ^-  ?
+    =/  subs  ?~(feed sup.bowl (~(put by sup.bowl) ~[/remote] ~nec feed))
+    =/  agent  (agent-via watched bowl(sup subs))
+    =/  request=inbound-request:eyre
+      %*(. *inbound-request:eyre authenticated %.y, request [%'GET' '/apps/seer/inbox' ~ ~])
+    =/  page  res:(exchange-in 0 agent request)
+    ?>  ?=(^ (form-values page "digest"))
+    ?=(^ (find "Subscribers to the affected stacks will see these changes." (trip q:(need data.page))))
+  ;:  weld
+    (expect-eq !>(%.n) !>((warns ~)))
+    (expect-eq !>(%.n) !>((warns /stack/other)))
+    (expect-eq !>(%.y) !>((warns /stack/s1)))
+  ==
 ::
 ++  test-inbox-confirms-only-applied-decisions
   ^-  tang
@@ -6392,16 +6456,70 @@
   =/  stop  (need (find "\"" rest))
   $(out [(crip (scag stop rest)) out], html (slag stop rest))
 ::
+++  question-stack-page
+  |=  core=agent:gall
+  ^-  manx
+  =/  st  (saved core)
+  %:  render:index
+    ~zod  ~  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
+    models.st  ~  ~  ~  ~  [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~
+    operating.st  learning.st  ~  %.n
+  ==
+::
+++  test-recreated-card-does-not-inherit-history
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %edit profile 'Revise the port card' ~ 65.536 32.768])
+  =.  core  +:(arvo core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+  =.  core  (do core [%answered-item ~zod %s1 %c1 %good])
+  =.  core  (do core [%raise-item ~zod %s1 %c1])
+  =/  before  (saved core)
+  =/  old  (~(got by questions.before) %q1)
+  ?>  ?=(%failed status.old)
+  =/  visible
+    |=  c=agent:gall
+    ^-  [? ? ? ?]
+    =/  page  -:(show c)
+    =/  review  (trip q:(need data.page))
+    =/  stack  (en-xml:html (question-stack-page c))
+    :^  ?=(^ (find "Review history" review))
+        ?=(^ (find "Revise the port card" review))
+        ?=(^ (find "Review history" stack))
+        ?=(^ (find "Revise the port card" stack))
+  =/  replace
+    |=  c=agent:gall
+    (do c [%new-item ~zod ~zod %s1 %c1 'Starboard' *perm-config 'other' 'right'])
+  =/  fresh  (replace (do core [%delete-item %s1 %c1]))
+  =/  gone  (do core [%delete-stack ~zod %s1])
+  =/  rebuilt  (replace (do gone [%new-stack %s1 'New stack' ~]))
+  =/  retry  (command-for fresh [%retry-card-question %q1])
+  =/  after  fresh
+  =^  moves  after  (on-poke:fresh %seer-action !>(retry))
+  =/  receipt  (peek-receipt after retry)
+  =/  refused  (~(got by questions:(saved after)) %q1)
+  =/  missing
+    (load-state before(questions (~(put by questions.before) %q1 old(packet ~))))
+  =/  blocked  (do missing [%retry-card-question %q1])
+  ;:  weld
+    (expect-eq !>([%.y %.y %.y %.y]) !>((visible core)))
+    (expect-eq !>([%.n %.n %.n %.n]) !>((visible fresh)))
+    (expect-eq !>([%.n %.n %.n %.n]) !>((visible rebuilt)))
+    (expect-eq !>([%.y %.n %.y %.n]) !>((visible missing)))
+    (expect-eq !>('packet-unavailable') !>(response:(~(got by questions:(saved blocked)) %q1)))
+    (expect-eq !>(questions.before) !>(questions:(saved fresh)))
+    (expect-eq !>(observations.learning.before) !>(observations.learning:(saved fresh)))
+    (expect-eq !>('blocked') !>((json-text receipt 'status')))
+    (expect-eq !>('content-conflict') !>((json-text receipt 'reason')))
+    (expect-eq !>([%failed 1 packet.old]) !>([status.refused attempt.refused packet.refused]))
+    (expect-eq !>(~) !>((requests moves)))
+    (expect-eq !>((peek-stack fresh %s1)) !>((peek-stack after %s1)))
+  ==
+::
 ++  test-stack-polls-leave-composers-alone
   ^-  tang
   =/  core  +:(web-source core:connected-question %page 'https://example.com/a')
-  =/  st  (saved core)
-  =/  doc
-    %:  render:index
-      ~zod  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
-      models.st  ~  ~  ~  ~  [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~
-      operating.st  learning.st  ~  %.n
-    ==
+  =/  doc  (question-stack-page core)
   =/  body  (en-xml:html (snag 1 c.doc))
   =/  html  body
   =/  targets=(list ?)
@@ -6429,14 +6547,7 @@
   ^-  tang
   =/  core  core:connected-question
   =.  core  +:(web-source core %page 'https://example.com/a')
-  =/  st  (saved core)
-  =/  html
-    %-  en-xml:html
-    %:  render:index
-      ~zod  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
-      models.st  ~  ~  ~  ~  [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~
-      operating.st  learning.st  ~  %.n
-    ==
+  =/  html  (en-xml:html (question-stack-page core))
   =/  returns=(list ?)
     |-
     =/  at  (find "action=\"/apps/seer/actions/cancel-work\"" html)
@@ -6530,10 +6641,14 @@
     (expect-eq !>((time:enjs:format fixed-now)) !>((json-field info 'last-modified')))
   ==
 ::
-::  +followed-head: our copy of ~nec's stack %shared keeps the review
-::  items it copied, which name ~nec as author, so the review head is
-::  ~nec's card %remote, read from our subscription to that stack. the
-::  peer, so a test can change its stack, and our core
+::  older copies kept the publisher's review slots. load one to put
+::  the followed card at the head without changing the local card.
+::
+++  publisher-slots
+  |=  core=agent:gall
+  ^-  agent:gall
+  =/  stk  (need (peek-stack core %shared))
+  (load-stack core stk(review-items review-items:(followed core)))
 ::
 ++  followed-head
   ^-  [peer=agent:gall core=agent:gall]
@@ -6543,7 +6658,7 @@
     (do peer [%new-item ~nec ~nec %shared %remote 'Remote card' *perm-config 'front' 'back'])
   =/  source  (need (peek-stack peer %shared))
   =/  core  +:(on-agent:ag /import/~nec/shared [%fact %seer-stack !>(source)])
-  [peer (do core [%copy-stack ~nec %shared %.y])]
+  [peer (publisher-slots (do core [%copy-stack ~nec %shared %.y]))]
 ::  +follow-stack: deliver .source as ~nec's update to its stack %shared
 ::
 ++  follow-stack
@@ -6974,22 +7089,76 @@
     !>((json-text (answer-receipt core.current 'current' (card-in %c1) %good `revision) 'status'))
   ==
 ::
-::  a row stored under another card's name: editing card %b writes the
-::  row %b holds, which names %a, over %a, the review head, while the
-::  version tracker looks at %b. the revision hashes the row the page
-::  renders, so the revision shown with the old face is refused and the
-::  one shown with the new face is accepted
+++  test-rejects-misfiled-bulk-cards
+  ^-  tang
+  =/  source  (need (peek-stack stack-feed-peer %shared))
+  =/  row  (~(got by items.source) %c1)
+  =/  bad  source(items (~(put by items.source) %c1 row(name %c2)))
+  =/  slots  source(review-items (~(put by review-items.source) %c1 row(name %c2)))
+  =/  rows=items  (my ~[[%c1 row(author.content ~zod, name %c2)]])
+  =/  cmd  (command-for ag [%new-stack %shared 'Stack' rows])
+  =/  local  (do-command ag cmd)
+  =/  first  +:(on-agent:ag /import/~nec/shared [%fact %seer-stack !>(bad)])
+  =/  core  +:(on-agent:ag /import/~nec/shared [%fact %seer-stack !>(source)])
+  =/  st  (saved core)
+  =.  stack-subs.st  (~(put by stack-subs.st) [~nec %shared] bad)
+  =/  copied  (do (load-state st) [%copy-stack ~nec %shared %.y])
+  ;:  weld
+    (expect-eq !>('card-name-mismatch') !>((json-text (peek-receipt local cmd) 'reason')))
+    (expect-eq !>(~) !>((peek-stack local %shared)))
+    (expect-eq !>(~) !>(stack-subs:(saved first)))
+    (expect-eq !>(source) !>((followed (follow-stack core bad))))
+    (expect-eq !>(source) !>((followed (follow-stack core slots))))
+    (expect-eq !>(~) !>((peek-stack copied %shared)))
+  ==
+::
+++  test-misfiled-row-refuses-unfenced-writes
+  ^-  tang
+  =/  core  (do ag [%new-stack %s1 'Stack' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %a 'A' *perm-config 'one' 'back'])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %b 'B' *perm-config 'two' 'back'])
+  =/  stk  (need (peek-stack core %s1))
+  =/  row  (~(got by items.stk) %a)
+  =.  core  (load-stack core stk(items (~(put by items.stk) %a row(name %b))))
+  =/  before  (saved core)
+  =/  check
+    |=  [after=agent:gall receipt=json]
+    ^-  tang
+    =/  st  (saved after)
+    ;:  weld
+      (expect-eq !>('review-card-misfiled') !>((json-text receipt 'reason')))
+      (expect-eq !>(stacks.before) !>(stacks.st))
+      (expect-eq !>(review-log.before) !>(review-log.st))
+      (expect-eq !>(learning.before) !>(learning.st))
+    ==
+  =/  grade  (command-for core [%answered-item ~zod %s1 %a %good])
+  =/  native  (do-command core grade)
+  =/  plain  (plain-answer core 'plain' (card-in %a) 'good')
+  =/  edited  (do core [%edit-item ~zod %s1 %a 'A' *perm-config 'changed' 'back'])
+  =/  raised  (do core [%raise-item ~zod %s1 %a])
+  ;:  weld
+    (check native (peek-receipt native grade))
+    (check core.plain (answer-receipt core.plain 'plain' (card-in %a) %good ~))
+    (expect-eq !>(stacks.before) !>(stacks:(saved edited)))
+    (expect-eq !>(stacks.before) !>(stacks:(saved raised)))
+  ==
+::
+::  a legacy edit could replace the head row without changing its
+::  tracked version. the revision also hashes the row the page renders.
 ::
 ++  test-conditional-answer-covers-the-row-the-page-renders
   ^-  tang
   =/  stray=item
     (create-item:effects ~zod fixed-now [%new-item ~zod ~zod %s1 %a 'Card' *perm-config 'stray front' 'back'])
-  =/  rows=(map @tas item)  (my ~[[%b stray]])
-  =/  core  (do ag [%new-stack %s1 'Stack one' rows])
+  =/  core  (do ag [%new-stack %s1 'Stack one' ~])
+  =/  parent  (need (peek-stack core %s1))
+  =.  core  (load-stack core parent(items (my ~[[%b stray]])))
   =.  core  (do core [%new-item ~zod ~zod %s1 %a 'Card' *perm-config 'front' 'back'])
   =.  core  +:(show core)
   =/  shown  (head-revision-of core)
-  =/  edited  (do core [%edit-item ~zod %s1 %b 'Card' *perm-config 'new front' 'back'])
+  =/  stk  (need (peek-stack core %s1))
+  =/  changed  (edit-item:effects ~zod fixed-now stray 'Card' 'new front' 'back')
+  =/  edited  (load-stack core stk(items (~(put by items.stk) %a changed)))
   =/  refused  (answer-form edited 'stale' (card-in %a) 'good' `shown)
   =/  current  (answer-form edited 'current' (card-in %a) 'good' `(head-revision-of edited))
   ;:  weld
@@ -7006,8 +7175,8 @@
   ==
 ::
 ::  rows filed under other cards' names: %a holds a row named %b, %b its
-::  own row, and %c a row named %a, which raising %c queues as the review
-::  head %a. a grade writes the row it reads under that row's name, so
+::  own row, and %c a row named %a, queued as the review head %a in
+::  this save. a grade writes the row it reads under that row's name, so
 ::  grading %a would write %a's row over %b. an edit to %b after %a was
 ::  shown leaves %a's revision as it was; an answer citing it is refused
 ::  all the same, with a conflict receipt and a 409. the edit to %b
@@ -7024,8 +7193,10 @@
     (create-item:effects ~zod fixed-now [%new-item ~zod ~zod %s1 name 'Card' *perm-config front 'back'])
   =/  rows=(map @tas item)
     (my ~[[%a (row %b 'front a')] [%b (row %b 'front b')] [%c (row %a 'front c')]])
-  =/  core  (do ag [%new-stack %s1 'Stack one' rows])
-  =.  core  (do core [%raise-item ~zod %s1 %c])
+  =/  core  (do ag [%new-stack %s1 'Stack one' ~])
+  =/  stk  (need (peek-stack core %s1))
+  =/  due=items  (my ~[[%a (~(got by rows) %c)]])
+  =.  core  (load-stack core stk(items rows, review-items due))
   =/  shown  (head-revision-of core)
   =/  edited  (do core [%edit-item ~zod %s1 %b 'Card' *perm-config 'new front' 'back'])
   =/  earlier=@da  (sub fixed-now ~m1)
@@ -7064,10 +7235,9 @@
     (expect-eq !>(0) !>((lent (review-timers cards.refused))))
   ==
 ::
-::  a copy of a followed stack keeps that stack's review slots, which
-::  name the followed card. reviewing the copy puts our card %remote in
-::  the slot, and a score ranks it first. copying the stack again puts
-::  the followed card back in that slot, due after ours, and leaves our
+::  reviewing a legacy copy puts our card %remote in the slot, and a
+::  score ranks it first. restoring the old slot puts the followed
+::  card back in that slot, due after ours, and leaves our
 ::  card's row, version and revision as they were. the peer then edits
 ::  its card, which changes the followed card and leaves ours. grading
 ::  our card clears the slot under its name, so it would take the
@@ -7096,7 +7266,7 @@
   =^  page  core  (show core)
   =/  shown  (head-revision-of core)
   =/  queued  (peek-queue core)
-  =.  core  (do core [%copy-stack ~nec %shared %.y])
+  =.  core  (publisher-slots core)
   =.  core
     %+  follow  core
     (do peer [%edit-item ~nec %shared %remote 'Remote card' *perm-config 'new front' 'back'])
@@ -7105,6 +7275,7 @@
   =/  refused  (answer-form core 'taken' ours 'good' `shown)
   =/  after  (saved core.refused)
   =/  receipt  (answer-receipt core.refused 'taken' ours %good `shown)
+  =/  plain  (plain-answer core 'plain-taken' ours 'good')
   ;:  weld
     (expect-eq !>(`(list review)`~[ours]) !>(queued))
     %+  expect-eq  !>(`(list @t)`~[shown shown shown shown])
@@ -7118,6 +7289,9 @@
     (expect-eq !>('answered-item') !>((json-text receipt 'action')))
     (expect-eq !>('conflict') !>((json-text receipt 'status')))
     (expect-eq !>('review-slot-taken') !>((json-text receipt 'reason')))
+    %+  expect-eq  !>('review-slot-taken')
+    !>((json-text (answer-receipt core.plain 'plain-taken' ours %good ~) 'reason'))
+    (expect-eq !>(stacks.before) !>(stacks:(saved core.plain)))
     (expect-eq !>('none') !>((json-text receipt 'effect')))
     (expect-eq !>(stacks.before) !>(stacks.after))
     (expect-eq !>(review-log.before) !>(review-log.after))
@@ -7160,9 +7334,10 @@
     :~  [%nec-row (~(got by items.nec) %card)]
         [%bud-row (~(got by items.bud) %card)]
     ==
-  =.  core  (do core [%new-stack %shared 'Local stack' rows])
-  =.  core  (do core [%review-stack ~zod %shared])
-  =.  core  (do core [%raise-item ~zod %shared %bud-row])
+  =.  core  (do core [%new-stack %shared 'Local stack' ~])
+  =/  stk  (need (peek-stack core %shared))
+  =/  due  (~(put by rows) %card (~(got by rows) %bud-row))
+  =.  core  (load-stack core stk(items rows, review-items due))
   =.  core  (do core [%delete-item %shared %bud-row])
   =^  page  core  (show core)
   =/  shown  (head-revision-of core)

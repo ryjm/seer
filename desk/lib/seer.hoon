@@ -116,6 +116,8 @@
       'The card or library changed after this request was prepared. Review the current content and prepare updated changes before approving.'
     ?(%review-head-moved %review-card-changed)
       'The review queue changed after this card was shown, so this answer was not recorded. Review the current card before answering.'
+    %card-name-mismatch
+      'A card is stored under a different name. Check the card names before trying again.'
     %review-card-misfiled
       'This card is no longer available or is stored under the name of another card, so this answer was not recorded.'
     %review-slot-taken
@@ -453,8 +455,8 @@
 ::  missing row, or one naming another card, is %review-card-misfiled.
 ::  grading a card of .our also clears the review slot under its name:
 ::  a slot the queue reads as another card is %review-slot-taken. a
-::  copy of a followed stack keeps that stack's slots, which hold the
-::  followed cards. a conditional answer is refused for either reason.
+::  legacy copy may still have a followed card in that slot. either
+::  mismatch refuses the answer, even without a revision.
 ::
 ++  misaddressed-grade
   |=  [our=@p rev=review found=(unit stack)]
@@ -470,6 +472,22 @@
           !=(rev [author.content.u.slot name.u.found name.u.slot])
       ==
     `%review-slot-taken
+  ~
+::
+::  retries and card history belong to the incarnation that was asked
+::  about. edits and grades within that incarnation are fine.
+::
+++  question-subject-error
+  |=  [question=card-question packet=context-packet versions=(map entity-key entity-version)]
+  ^-  (unit @tas)
+  =/  subject  subject.request.packet
+  ?~  subject  `%subject-version-unavailable
+  =/  key=entity-key  [%card owner.question stack.question card.question]
+  =/  current  (~(get by versions) key)
+  ?~  current  `%subject-version-unavailable
+  ?.  present.u.current  `%subject-not-found
+  ?.  ?&(=(key key.u.subject) =(incarnation.u.current incarnation.version.u.subject))
+    `%content-conflict
   ~
 ::
 ++  command-vase
