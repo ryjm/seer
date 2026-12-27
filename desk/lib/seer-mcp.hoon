@@ -153,16 +153,44 @@
   ?~  identity  `'invalid-command-identity'
   ~
 ::
+++  mutation-replay
+  |=  [kind=@tas args=(map name:parameter:tool:mcp argument:tool:mcp) receipt=json]
+  ^-  [submission=@ux replay=(unit json)]
+  ::  bit 256 distinguishes this argument hash from earlier entropy and
+  ::  native command hashes. those still require the resolved action digest.
+  =/  submission=@ux  (add (bex 256) (shax (jam [kind args])))
+  :-  submission
+  ?.  ?=([%o *] receipt)  `receipt
+  ?:  =(`[%s 'replay-expired'] (~(get by p.receipt) 'status'))  `receipt
+  =/  prior  (~(get by p.receipt) 'submission')
+  ?.  ?=([~ %s *] prior)  `receipt
+  ?.  =(257 (met 0 (slav %ux p.u.prior)))  ~
+  ?:  ?&  =((scot %ux submission) p.u.prior)
+          =(`[%s kind] (~(get by p.receipt) 'action'))
+      ==
+    `receipt
+  ::  match the source conflict projection, including empty fences.
+  :-  ~
+  :-  %o
+  %-  ~(gas by p.receipt)
+  :~  ['status' s+'conflict']
+      ['reason' s+'operation-digest-conflict']
+      ['effect' s+'none']
+      ['before_count' n+'0']
+      ['after_count' n+'0']
+      ['before' a+~]
+      ['after' a+~]
+      ['complete' b+%.y]
+      ['omissions' a+~]
+  ==
+::
 ++  execute-action
-  |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) act=action]
+  |=  [epoch=@da operation=@t submission=@ux act=action]
   ^-  shed:khan
   =/  m  (strand:spider ,vase)
   ^-  form:m
-  =/  epoch  (slav %da (need (string-arg args 'idempotency_epoch')))
-  =/  operation  (need (string-arg args 'operation_id'))
   =/  cmd  (make-command:seer epoch operation act)
-  ;<  entropy=@uvJ  bind:m  get-entropy:io
-  =.  submission.cmd  (shax (jam entropy))
+  =.  submission.cmd  submission
   =/  expected=(unit @ux)  `digest.cmd
   ;<  ~  bind:m
     (poke-our:io %seer %seer-action !>(cmd))
@@ -641,6 +669,12 @@
       =/  m  (strand:spider ,vase)
       ^-  form:m
       ;<  bowl=bowl:spider  bind:m  get-bowl:io
+      =/  epoch  (slav %da (need (string-arg args 'idempotency_epoch')))
+      =/  operation  (need (string-arg args 'operation_id'))
+      ;<  receipt=json  bind:m
+        (scry:io json %gx /seer/operation-result/(scot %uv (jam [epoch operation ~]))/json)
+      =/  check  (mutation-replay kind args receipt)
+      ?^  replay.check  (pure:m !>((receipt-response u.replay.check)))
       =/  model-id  (string-arg args 'model_id')
       =/  model-key=(unit @tas)
         ?~  model-id  ~
@@ -659,7 +693,7 @@
         (mutation-action kind our.bowl args profile)
       ?~  parsed
         (pure:m !>(^-(response:tool:mcp [%error 'invalid-action-arguments' `(error-json 'invalid-action-arguments' tool-name)])))
-      (execute-action args u.parsed)
+      (execute-action epoch operation submission.check u.parsed)
   ==
 ::
 ++  mutation-action

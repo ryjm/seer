@@ -367,7 +367,9 @@
     %answered-item      'Your recall rating was saved.'
     %update-review      'The review queue was updated.'
     %import             'The stack import was requested. Check Library for the result.'
-    %import-file        'The file import was requested. Check Library for the result.'
+    %import-file
+      ?:  =(%committed effect.receipt)  'The file was imported into your library.'
+      'The file import was requested. Check Library for the result.'
     %begin-capture
       'The card draft was created. Add sources to prepare it for your assistant.'
     %prepare-capture
@@ -1238,10 +1240,10 @@
     ?~  rows  control.tracker
     =.  control.tracker  (one:tracker [%model owner %root i.rows])
     $(rows t.rows)
-    ::  These actions either emit requests, change untracked configuration,
-    ::  or account state that no read index describes; import-file emits a
-    ::  later new-stack.
-      $?  %update-review  %set-rwkv-config  %rwkv-predictions  %import-file
+    ::  File imports track their nested new-stack directly.
+      %import-file  control
+    ::  These actions emit requests or change untracked state.
+      $?  %update-review  %set-rwkv-config  %rwkv-predictions
           %share-clay-context  %unshare-clay-context  %fetch-remote-manifest
           %cancel-work  %rotate-account  %fail-renewal  %refresh-catalog
           %collect-retained  %retire-operation-epoch
