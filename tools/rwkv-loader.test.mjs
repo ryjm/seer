@@ -755,6 +755,185 @@ test("a page's scheduled runs share one engine", async () => {
   assert.equal(loaded[0].inputs.length, 2);
 });
 
+// A ship that counts its revlog and answers the tail read as +rwkv-json
+// does, and one page's runs against it. ship.log holds [id, item] answers;
+// ship.tail, when set, answers the next tail read instead. Each run
+// reports the config reads it made, the rows each reply carried, the
+// events the engine replayed and the body posted.
+async function countingShip() {
+  const hash = await sha256Hex(await manifestBytes());
+  const served = await files(hash);
+  delete served[CONFIG[0]];
+  const stub = stubFetch(served);
+  const ship = { epoch: "~2026.9.2", now: 1000, log: [[1, "a"], [2, "b"]], fresh: false, enabled: true, tail: null };
+  const row = ([id, item]) => ({ id, owner: "~zod", stack: "s1", item, grade: "good" });
+  // as large as a real head, which is 52 bits of a hash of the ids
+  const headOf = (ids) => ids.length
+    ? 4503599627000000 + ids.reduce((sum, id) => (sum * 31 + id + 1) % 370495, 7) : null;
+  const reply = (have, head) => {
+    const ids = ship.log.map(([id]) => id);
+    const inStep = have > 0 && have <= ids.length && headOf(ids.slice(0, have)) === head;
+    const base = !ship.fresh && inStep ? have - 1 : 0;
+    return {
+      ...config(hash), enabled: ship.enabled, head: headOf(ids), fresh: ship.fresh,
+      idempotency_epoch: ship.epoch, now_ms: ship.now, revlog_base: base, revlog_count: ids.length,
+      revlog: ship.fresh ? [] : ship.log.slice(base).map(row),
+    };
+  };
+  let reads = [];
+  const fetch = async (url, init) => {
+    const tail = /^\/~\/scry\/seer\/rwkv\/(\d+)\/(\d+)\.json$/.exec(url);
+    if (url !== CONFIG[0] && !tail) return stub.fetch(url, init);
+    assert.deepEqual([init.credentials, init.redirect], ["same-origin", "error"]);
+    const override = tail && ship.tail;
+    ship.tail = null;
+    const body = override ? override(reply(Number(tail[1]), Number(tail[2])))
+      : tail ? reply(Number(tail[1]), Number(tail[2])) : reply(0, null);
+    reads.push([url, body.revlog?.length]);
+    if (body instanceof Error) throw body;
+    return body.status ? { ok: false, status: body.status }
+      : { ok: true, json: async () => structuredClone(body) };
+  };
+  // one row for each card in the replay
+  const replayed = [];
+  const engine = async () => ({
+    predict: (input) => {
+      replayed.push(input.events);
+      if (ship.failPredict) {
+        ship.failPredict = false;
+        throw new Error("rwkv: engine predict failed");
+      }
+      return [...new Set(input.events.map((e) => e.item))]
+        .map((item) => ({ owner: "~zod", stack: "s1", item, r: 0.5 }));
+    },
+  });
+  const deps = { fetch, engine, base: "http://ship/" };
+  const kept = {};
+  const runWith = async (where) => {
+    reads = [];
+    replayed.length = 0;
+    const [body, warnings] = await quiet(() => run(deps, where));
+    return { body, warnings, reads, events: replayed.at(-1) };
+  };
+  return {
+    ship, row,
+    tailOf: (log) => `/~/scry/seer/rwkv/${log.length}/${headOf(log.map(([id]) => id))}.json`,
+    run: () => runWith(kept),
+    // a page with nowhere to keep anything, as a new page is
+    runNew: () => runWith(undefined),
+  };
+}
+
+test("a page that holds the revlog reads only what follows it, and replays and posts what a new page does", async () => {
+  const p = await countingShip();
+  const first = await p.run();
+  assert.deepEqual(first.reads, [[CONFIG[0], 2]]);
+  const held = [...p.ship.log];
+  p.ship.log.push([3, "a"]);
+  p.ship.now = 2000;
+  const second = await p.run();
+  // a head near 2^52, in plain digits: the ship reads no other spelling
+  assert.match(p.tailOf(held), /^\/~\/scry\/seer\/rwkv\/2\/45035996\d{8}\.json$/);
+  // its last answer again, and the new one
+  assert.deepEqual(second.reads, [[p.tailOf(held), 2]]);
+  assert.deepEqual(second.events, p.ship.log.map(p.row));
+  const fresh = await p.runNew();
+  assert.deepEqual(fresh.reads, [[CONFIG[0], 3]]);
+  assert.deepEqual(fresh.events, second.events);
+  assert.equal(second.body, fresh.body);
+  // a tail of one answer still scores every card in the replay
+  assert.deepEqual(JSON.parse(new URLSearchParams(second.body).get("predictions")).map((r) => r.item), ["a", "b"]);
+  // in step with nothing new, as when scores age out: its last answer alone
+  p.ship.now = 3000;
+  const third = await p.run();
+  assert.deepEqual(third.reads, [[p.tailOf(p.ship.log), 1]]);
+  assert.deepEqual(third.events, second.events);
+});
+
+test("an incomplete plain read cannot post scores for just the cards it received", async () => {
+  const served = await files(await sha256Hex(await manifestBytes()));
+  const cfg = served[CONFIG[0]];
+  cfg.revlog_base = 0;
+  cfg.revlog_count = cfg.revlog.length + 1;
+  const { fetch, posts } = stubFetch(served);
+  const [, warnings] = await quiet(() => run({ fetch, engine: stubEngine, base: "http://ship/" }));
+  assert.deepEqual(posts, []);
+  assert.match(warnings[0], /incomplete revlog/);
+});
+
+test("a page out of step with the ship reads the whole revlog in the same run", async () => {
+  const cases = {
+    "a card it holds an answer of is gone": (p) => { p.ship.log.shift(); return false; },
+    "its last answer came back changed": (p) => {
+      p.ship.tail = (r) => ({ ...r, revlog: [{ ...r.revlog[0], grade: "again" }, ...r.revlog.slice(1)] });
+    },
+    "the agent was reinstalled and numbers other answers alike": (p) => { p.ship.epoch = "~2026.10.1"; },
+    "the tail does not start at its last answer": (p) => { p.ship.tail = (r) => ({ ...r, revlog_base: 2 }); },
+    "the rows do not add up to the count": (p) => { p.ship.tail = (r) => ({ ...r, revlog_count: r.revlog_count + 1 }); },
+    "the ship omitted the base": (p) => { p.ship.tail = (r) => ({ ...r, revlog_base: undefined }); },
+    "the tail claims to be the whole log": (p) => { p.ship.tail = (r) => ({ ...r, revlog_base: 0 }); },
+    "the tail starts past its last answer, with no row to check": (p) => {
+      p.ship.tail = (r) => ({ ...r, revlog_base: 2, revlog: [], revlog_count: 2 });
+    },
+    "the ship does not know the tail read": (p) => { p.ship.tail = () => ({ status: 404 }); },
+    "the tail read crashed": (p) => { p.ship.tail = () => ({ status: 500 }); },
+    "the tail read never arrived": (p) => { p.ship.tail = () => new Error("network"); },
+  };
+  for (const [name, disturb] of Object.entries(cases)) {
+    const p = await countingShip();
+    await p.run();
+    const held = [...p.ship.log];
+    p.ship.log.push([3, "c"]);
+    const twoReads = disturb(p) !== false;
+    const { body, reads, events, warnings } = await p.run();
+    // the ship itself sends a page it finds out of step the whole list
+    assert.deepEqual(reads.map(([url]) => url), twoReads ? [p.tailOf(held), CONFIG[0]] : [p.tailOf(held)], name);
+    assert.deepEqual(events, p.ship.log.map(p.row), name);
+    assert.notEqual(body, null, name);
+    assert.deepEqual(warnings, [], name);
+    // and holds the list it read whole
+    p.ship.log.push([4, "c"]);
+    assert.deepEqual((await p.run()).reads, [[p.tailOf(p.ship.log.slice(0, -1)), 2]], name);
+  }
+});
+
+test("a reply without rows leaves the revlog a page holds and the head it came with", async () => {
+  for (const [name, quieten, restore] of [
+    ["fresh scores from another tab", (ship) => { ship.log.push([3, "b"]); ship.fresh = true; },
+      (ship) => { ship.fresh = false; ship.log.pop(); }],
+    ["RWKV off", (ship) => { ship.enabled = false; }, (ship) => { ship.enabled = true; }],
+    ["an empty revlog", (ship) => { ship.saved = ship.log; ship.log = []; }, (ship) => { ship.log = ship.saved; }],
+  ]) {
+    const p = await countingShip();
+    await p.run();
+    const held = [...p.ship.log];
+    quieten(p.ship);
+    const quietRun = await p.run();
+    assert.equal(quietRun.body, null, name);
+    assert.deepEqual(quietRun.reads.map(([url]) => url), [p.tailOf(held)], name);
+    restore(p.ship);
+    p.ship.log.push([3, "a"]);
+    const next = await p.run();
+    assert.deepEqual(next.reads, [[p.tailOf(held), 2]], name);
+    assert.deepEqual(next.events, p.ship.log.map(p.row), name);
+  }
+});
+
+test("a failed replay drops the revlog a page holds, and a page with nowhere to keep one never asks for a tail", async () => {
+  const p = await countingShip();
+  await p.run();
+  p.ship.log.push([3, "a"]);
+  p.ship.failPredict = true;
+  const failed = await p.run();
+  assert.equal(failed.body, null);
+  assert.match(failed.warnings[0], /predict failed/);
+  p.ship.log.push([4, "b"]);
+  const next = await p.run();
+  assert.deepEqual(next.reads, [[CONFIG[0], 4]]);
+  assert.deepEqual(next.events, p.ship.log.map(p.row));
+  for (const _ of [1, 2]) assert.deepEqual((await p.runNew()).reads, [[CONFIG[0], 4]]);
+});
+
 // A worker that answers each message with reply(message) a task later; an
 // Error reply fires the worker's error event instead.
 function fakeWorker(reply) {

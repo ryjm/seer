@@ -151,7 +151,7 @@ async function quiet(fn) {
 
 // The ship's scry serving `revlog`, and the real artifact in the ship's
 // store, which answers a request without the owner's cookie with 403.
-async function stubShip(revlog, head, shipNow) {
+async function stubShip(revlog, head, shipNow, previousHead) {
   const manifestBytes = read("manifest.json");
   const artifactHash = await sha256Hex(manifestBytes);
   const store = {};
@@ -164,9 +164,16 @@ async function stubShip(revlog, head, shipNow) {
       enabled: true, target_ppm: 900000, max_daily: 200, min_daily: 0,
       artifact_url: `/apps/seer/rwkv/${artifactHash}`, artifact_hash: artifactHash,
       head, fresh: false, idempotency_epoch: "~2026.9.2", now_ms: shipNow, revlog,
+      revlog_base: 0, revlog_count: revlog.length,
     },
     ...store,
   };
+  if (previousHead !== undefined) {
+    const have = revlog.length - 1;
+    files[`/~/scry/seer/rwkv/${have}/${previousHead}.json`] = {
+      ...files["/~/scry/seer/rwkv.json"], revlog_base: have - 1, revlog: revlog.slice(-2),
+    };
+  }
   const posts = [];
   const gets = [];
   const fetch = async (url, init) => {
@@ -404,19 +411,22 @@ test("real artifact: one worker serves a page's reviews, each posting what a fre
     return nodeWorker();
   });
   const kept = {};
+  let previousHead;
   try {
     for (const n of [events.length - 2, events.length - 1, events.length]) {
       const revlog = events.slice(0, n);
       const at = revlog.at(-1).answered_at + MINUTE;
-      const page = await stubShip(revlog, revlog.at(-1).id, at);
+      const page = await stubShip(revlog, revlog.at(-1).id, at, previousHead);
       const body = await run({ fetch: page.fetch, engine, base: "https://ship.example/" }, kept);
       const fresh = await stubShip(revlog, revlog.at(-1).id, at);
       assert.notEqual(body, null, `${n} answers`);
       assert.equal(body, await run({ fetch: fresh.fetch, engine: wasmEngine, base: "https://ship.example/" }),
         `${n} answers`);
-      if (n > events.length - 2) {
-        assert.deepEqual(page.gets, [["/~/scry/seer/rwkv.json", "same-origin"]], "a later run fetches only the config");
+      if (previousHead !== undefined) {
+        assert.deepEqual(page.gets, [[`/~/scry/seer/rwkv/${n - 1}/${previousHead}.json`, "same-origin"]],
+          "the worker reused the old answers without refetching the whole log");
       }
+      previousHead = revlog.at(-1).id;
     }
     assert.equal(workers, 1);
   } finally {

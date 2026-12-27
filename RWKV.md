@@ -47,7 +47,9 @@ The ship keeps every answer in its revlog. The replay uses only the answers of l
 
 ## Loader
 
-1. `GET /~/scry/seer/rwkv.json`. Fields: `enabled`, `target_ppm`, `max_daily`, `min_daily`, `artifact_url`, `artifact_hash` (64 hex chars), `head` (names the live revlog, or `null` when it is empty), `fresh`, `idempotency_epoch`, `now_ms` (the ship's time), and `revlog`, the [live revlog](#live-revlog): a list of `{id, owner, stack, item, grade, kind, shown_at, answered_at}` in id order, with times in Unix milliseconds. A non-2xx response stops the run. The loader refuses redirects so another endpoint cannot supply the manifest pin.
+1. `GET /~/scry/seer/rwkv.json`. Fields: `enabled`, `target_ppm`, `max_daily`, `min_daily`, `artifact_url`, `artifact_hash` (64 hex chars), `head` (names the live revlog, or `null` when it is empty), `fresh`, `idempotency_epoch`, `now_ms` (the ship's time), and `revlog`, the [live revlog](#live-revlog): a list of `{id, owner, stack, item, grade, kind, shown_at, answered_at}` in id order, with times in Unix milliseconds. `revlog_count` is how many answers the live revlog has, and `revlog_base` how many of them come before the first row sent: 0 on this read, which sends them all. A non-2xx response stops the run. The loader refuses redirects so another endpoint cannot supply the manifest pin.
+   After a successful replay, the page requests `GET /~/scry/seer/rwkv/<have>/<head>.json` with the number of answers it holds and their head, in plain decimal digits. Logged answers are immutable. If the first `have` live ids still hash to `head`, the ship sends the last held answer and any new ones (`revlog_base = have - 1`). Otherwise, including for malformed numbers, it sends the whole list.
+   The page checks the count, the overlapping answer and the `idempotency_epoch` before joining the lists. If this read fails or the lists disagree, it requests the plain URL in the same run. A failed replay or invalid engine output discards the saved list. Runs that stop at step 2 leave it unchanged. Ships without `revlog_count` use only the plain URL.
 2. Stop if disabled, unconfigured, `head` is `null`, or `fresh` is true. Disabled or unconfigured also ends the page's engine (step 5).
 3. Fetch the manifest and check its SHA-256 against `artifact_hash`. Skipped while the page's engine was loaded under this `artifact_hash`.
 4. Fetch the engine and weights named in the manifest and check each against its listed SHA-256. Skipped while the page's engine was loaded from files with these SHA-256s.
@@ -63,7 +65,7 @@ The config read and the POST use `credentials: "same-origin"`. An artifact fetch
 
 htmx runs the script again each time it swaps in a review view. One run is in flight per page. A request that arrives during a run waits, replacing any earlier waiting request, and gets one more run against the latest config and head when the current run ends. After a run the ship accepted (HTTP 200), the loader refreshes `#seer-app` only if the review view that made the latest request is still in the document, so a late result never replaces another page.
 
-The review with nothing left to review (`data-remaining="0"`) polls the ship every 5 s, and each poll swaps in a review view. A request from such a view that follows another one from such a view, less than 60 s after the last run started, gets no run: an idle page reads the config, and with it the whole revlog, once a minute instead of every 5 s. An answer made elsewhere, or predictions aging past their 15 minutes, is noticed up to a minute later. The first empty view after a review on the same page always runs, so the last answer of a session is scored at once.
+The review with nothing left to review (`data-remaining="0"`) polls the ship every 5 s, and each poll swaps in a review view. A request from such a view that follows another one from such a view, less than 60 s after the last run started, gets no run: an idle page reads the config, and with it the revlog rows it does not hold, once a minute instead of every 5 s. An answer made elsewhere, or predictions aging past their 15 minutes, is noticed up to a minute later. The first empty view after a review on the same page always runs, so the last answer of a session is scored at once.
 
 ### Manifest
 
@@ -92,7 +94,7 @@ When loading an artifact outside that store, the browser revalidates cached resp
 
 The host passes each buffer from `alloc` to exactly one `load_weights` or `predict` call, with the length it allocated, and does not touch it afterwards: that call frees it. `load_weights` and `predict` refuse a negative length or a null pointer, returning failure without taking ownership. Lengths run from 0 to 2^31 − 1. The `predict` output stays engine-owned: it is valid until the next `predict` call or the end of the instance, and the host copies it out before either.
 
-Input: `{"now_ms": <now_ms from the scry>, "events": <revlog from the scry>}`. `now_ms` is the ship's time, the clock the revlog uses, not the browser's. `predict` fails when `now_ms` is earlier than the newest `answered_at`: a query day before the last replayed day is outside the model's input domain and can give every card the same score.
+Input: `{"now_ms": <now_ms from the scry>, "events": <the whole revlog>}`. `now_ms` is the ship's time, the clock the revlog uses, not the browser's. `predict` fails when `now_ms` is earlier than the newest `answered_at`: a query day before the last replayed day is outside the model's input domain and can give every card the same score.
 
 Output: UTF-8 JSON `[{"owner": "~zod", "stack": "s1", "item": "c1", "r": 0.83}, ...]`, with `r` the predicted probability of recall now, in `[0, 1]`, one row per card in the revlog.
 

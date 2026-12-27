@@ -1191,13 +1191,33 @@
 ++  rwkv-ids
   |=  core=agent:gall
   ^-  (list @ud)
-  =/  log  (json-field (peek-rwkv core) 'revlog')
-  ?>  ?=(%a -.log)
-  %+  turn  p.log
+  (ids-in (peek-rwkv core))
+::  +ids-in: the ids of the revlog rows in one /x/rwkv reply
+::
+++  ids-in
+  |=  rwkv=json
+  ^-  (list @ud)
+  %+  turn  (json-rows rwkv 'revlog')
   |=  row=json
   =/  id  (json-field row 'id')
   ?>  ?=(%n -.id)
   (rash p.id dem)
+::  +peek-rwkv-held: the /x/rwkv read of a page that holds the revlog's
+::  first .have answers, got with .head. both are text, spelled as the
+::  loader spells them in the URL
+::
+++  peek-rwkv-held
+  |=  [core=agent:gall have=@t head=@t]
+  ^-  json
+  =/  res  (on-peek:core /x/rwkv/[have]/[head])
+  ?>  ?=([~ ~ *] res)
+  (need ((soft json) q.q.u.u.res))
+::  +digits: .n as a browser writes it, with no dots
+::
+++  digits
+  |=  n=@ud
+  ^-  @t
+  (crip ((d-co:co 1) n))
 ::  +rwkv-deck: c1..c5 due under sm-2, then c1 answered, so revlog id 0
 ::  is the newest and the sm-2 queue is c2..c5
 ::
@@ -1956,6 +1976,103 @@
     (expect-eq !>(%n) !>(-:(json-field fresh 'head')))
     (expect-eq !>(b+%.n) !>((json-field (peek-rwkv core) 'fresh')))
     (expect-eq !>(~[0 1]) !>((rwkv-ids core)))
+  ==
+::
+::  a page that holds the revlog's first answers reads the rest. the
+::  list it is sent starts at its last answer, which comes back with
+::  it, and the rows it holds before that one complete the whole list,
+::  row for row. the head is cited in plain digits, as a browser writes
+::  a number; it has more digits than a dotted number may run together
+::
+++  test-rwkv-held-page-reads-what-follows
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =.  core  (do core [%answered-item ~zod %s1 %c2 %good])
+  =/  first  (peek-rwkv core)
+  =/  head  (digits (head-of core))
+  =.  core  (do core [%answered-item ~zod %s1 %c3 %good])
+  =.  core  (do core [%answered-item ~zod %s1 %c4 %good])
+  =/  whole  (peek-rwkv core)
+  =/  rest  (peek-rwkv-held core '2' head)
+  =/  held  (scag 1 (json-rows first 'revlog'))
+  ;:  weld
+    (expect-eq !>(~[0 1]) !>((ids-in first)))
+    (expect-eq !>(n+'0') !>((json-field first 'revlog_base')))
+    (expect-eq !>(n+'2') !>((json-field first 'revlog_count')))
+    (expect-eq !>(%.y) !>((gth (met 3 head) 3)))
+    (expect-eq !>(n+'1') !>((json-field rest 'revlog_base')))
+    (expect-eq !>(n+'4') !>((json-field rest 'revlog_count')))
+    (expect-eq !>(~[1 2 3]) !>((ids-in rest)))
+    %+  expect-eq  !>((json-rows whole 'revlog'))
+    !>((weld held (json-rows rest 'revlog')))
+    (expect-eq !>((json-field whole 'head')) !>((json-field rest 'head')))
+  ==
+::
+::  a page in step with nothing new is sent its last answer alone. a
+::  page whose answers are no longer how the revlog starts is sent the
+::  whole list: a card it holds an answer of was deleted, though the
+::  list is longer than what it holds; or it cites more answers than
+::  there are, even by the list's own head, another head, or none
+::
+++  test-rwkv-held-page-out-of-step-reads-it-all
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =.  core  (do core [%answered-item ~zod %s1 %c2 %good])
+  =.  core  (do core [%answered-item ~zod %s1 %c3 %good])
+  =/  head  (digits (head-of core))
+  =/  kept  (peek-rwkv-held core '3' head)
+  =.  core  (do core [%delete-item %s1 %c1])
+  =.  core  (do core [%answered-item ~zod %s1 %c4 %good])
+  =.  core  (do core [%answered-item ~zod %s1 %c5 %good])
+  =/  whole  (peek-rwkv core)
+  =/  all
+    |=  reply=json
+    ^-  tang
+    ;:  weld
+      (expect-eq !>(n+'0') !>((json-field reply 'revlog_base')))
+      (expect-eq !>((json-field whole 'revlog')) !>((json-field reply 'revlog')))
+    ==
+  ;:  weld
+    (expect-eq !>(n+'2') !>((json-field kept 'revlog_base')))
+    (expect-eq !>(~[2]) !>((ids-in kept)))
+    (expect-eq !>(~[1 2 3 4]) !>((ids-in whole)))
+    (all (peek-rwkv-held core '3' head))
+    (all (peek-rwkv-held core '5' head))
+    (all (peek-rwkv-held core '5' (digits (head-of core))))
+    (all (peek-rwkv-held core '4' '7'))
+    (all (peek-rwkv-held core '0' head))
+  ==
+::
+::  the two numbers come from a URL. text that is not plain digits
+::  reads as a page that holds nothing, and never crashes the read. a
+::  fresh reply carries no rows on this path either
+::
+++  test-rwkv-held-page-path-is-untrusted
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =.  core  (do core [%answered-item ~zod %s1 %c2 %good])
+  =/  whole  (peek-rwkv core)
+  =/  head  (digits (head-of core))
+  =/  long  (crip (reap 400 '9'))
+  =/  odd=(list [@t @t])
+    :~  ['x' head]  ['2' 'x']  ['' head]  ['2' '']  ['1.000' head]
+        ['2' '~zod']  [long head]  ['2' long]  ['-1' head]
+    ==
+  =/  scored  (do core (predict (head-of core) ~[[%c1 .~0.5] [%c2 .~0.5]]))
+  =/  fresh  (peek-rwkv-held scored '2' head)
+  ;:  weld
+    ^-  tang
+    %-  zing
+    %+  turn  odd
+    |=  [have=@t top=@t]
+    =/  reply  (peek-rwkv-held core have top)
+    ;:  weld
+      (expect-eq !>(n+'0') !>((json-field reply 'revlog_base')))
+      (expect-eq !>((json-field whole 'revlog')) !>((json-field reply 'revlog')))
+    ==
+    (expect-eq !>(b+%.y) !>((json-field fresh 'fresh')))
+    (expect-eq !>(a+~) !>((json-field fresh 'revlog')))
+    (expect-eq !>(n+'2') !>((json-field fresh 'revlog_count')))
   ==
 ::
 ::  sm-2: box walks the fixed intervals on %good and resets on %again.

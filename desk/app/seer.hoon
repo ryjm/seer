@@ -636,7 +636,13 @@
         [%x %revlog ~]
       ``noun+!>((tap:revlog-on review-log.state))
         [%x %rwkv ~]
-      ``json+!>(rwkv-json:sc)
+      ``json+!>((rwkv-json:sc ~))
+      ::  a page that holds the revlog's first answers: how many, and the
+      ::  head it got with them, in plain digits as a browser writes them.
+      ::  anything else reads as a page that holds nothing
+      ::
+        [%x %rwkv @ @ ~]
+      ``json+!>((rwkv-json:sc (both (rush i.t.t.path dem) (rush i.t.t.t.path dem))))
         [%x %all ~]
       ``noun+!>(stacks.state)
         [%x %ai-state ~]
@@ -6204,13 +6210,30 @@
 ::  loader stops at fresh scores before it reads the revlog, so a fresh
 ::  read, as the refresh after each accepted batch makes, carries none
 ::
+::    .held is a page that holds the revlog's first .have answers, got
+::    with .head. while those ids are still how the revlog starts, the
+::    page is sent the list from its last answer on: 'revlog_base' says
+::    how many answers come before it, and that last answer comes back
+::    so the page can see it is the one it holds. any other page is sent
+::    the whole list, from 0. a page that kept up with one answer since
+::    reads two rows, where the whole list is every answer ever given
+::
 ++  rwkv-json
+  |=  held=(unit [have=@ud head=@ud])
   ^-  json
   =,  enjs:format
   =/  cfg  rwkv.state
   =/  live  live-revlog
   =/  top  (live-head live)
   =/  fresh=?  ?=(^ (live-predictions |.(top)))
+  =/  count  (lent live)
+  =/  base=@ud
+    ?:  fresh  0
+    ?~  held  0
+    ?:  (gth have.u.held count)  0
+    =/  start  ?:(=(count have.u.held) top (live-head (scag have.u.held live)))
+    ?.  =(`head.u.held start)  0
+    (dec have.u.held)
   %-  pairs
   :~  ['enabled' [%b enabled.cfg]]
       ['target_ppm' (numb (abs:si (need (toi:rd (mul:rd target.cfg (sun:rd 1.000.000))))))]
@@ -6222,10 +6245,12 @@
       ['fresh' [%b fresh]]
       ['idempotency_epoch' [%s (scot %da epoch.operating.state)]]
       ['now_ms' (time now.bol)]
+      ['revlog_base' (numb base)]
+      ['revlog_count' (numb count)]
       :-  'revlog'
       :-  %a
       ?:  fresh  ~
-      %+  turn  live
+      %+  turn  (slag base live)
       |=  [id=@ud ev=review-event]
       %-  pairs
       :~  ['id' (numb id)]
