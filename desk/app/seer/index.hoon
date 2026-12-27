@@ -1501,6 +1501,12 @@
                     return false;
                   }
                   function focusItemField(item) {
+                    var reason = item.querySelector("details > input[name=reason]");
+                    if (reason) {
+                      reason.parentElement.open = true;
+                      reason.focus();
+                      return true;
+                    }
                     var field = firstControl(
                       item, "textarea, input:not([type=hidden])"
                     );
@@ -2161,7 +2167,9 @@
                 document.addEventListener("input", function (event) {
                   const field = event.target;
                   if (field.closest(".poll-region")) {
-                    field.toggleAttribute("data-unsaved", field.value !== field.defaultValue);
+                    field.toggleAttribute("data-unsaved", field.type === "checkbox"
+                      ? field.checked !== field.defaultChecked
+                      : field.value !== field.defaultValue);
                   }
                 });
                 document.addEventListener("htmx:beforeSwap", function (e) {
@@ -2372,10 +2380,11 @@
                   function localize(root) {
                     root.querySelectorAll("time[datetime]").forEach(function (stamp) {
                       const instant = new Date(stamp.dateTime);
-                      const list = stamp.closest(".activity-list");
-                      if (list) {
+                      const summary = stamp.closest(".activity-list > .activity-row > summary");
+                      if (summary) {
+                        const row = summary.parentElement;
+                        const list = row.parentElement;
                         const day = date.format(instant);
-                        const row = stamp.closest(".activity-row");
                         if (list.dataset.day !== day) {
                           const heading = document.createElement("h3");
                           heading.className = "activity-day";
@@ -2384,7 +2393,7 @@
                           list.dataset.day = day;
                         }
                       }
-                      stamp.textContent = (list ? time : full).format(instant);
+                      stamp.textContent = (summary ? time : full).format(instant);
                     });
                     root.querySelectorAll("option[data-at]").forEach(function (option) {
                       option.textContent = option.dataset.label + " · " + full.format(new Date(option.dataset.at));
@@ -3081,7 +3090,7 @@
                  white-space: nowrap;
                  z-index: 80;
                }
-               @container (max-width: 44rem) {
+               @container (30rem < width <= 44rem) {
                  .ai-form-row {
                    grid-template-columns: repeat(2, minmax(0, 1fr));
                  }
@@ -3089,21 +3098,9 @@
                    grid-column: 1 / -1;
                    grid-row: 1;
                  }
-                 .ai-form-row > label:nth-child(1) {
-                   grid-column: 1;
-                   grid-row: 2;
-                 }
-                 .ai-form-row > label:nth-child(3) {
-                   grid-column: 2;
-                   grid-row: 2;
-                 }
                }
                @container (max-width: 30rem) {
                  .ai-form-row { grid-template-columns: 1fr; }
-                 .ai-form-row > * {
-                   grid-column: 1 !important;
-                   grid-row: auto !important;
-                 }
                }
                @media (prefers-reduced-motion: reduce) {
                  .thinking-dots span { animation: none; opacity: .55; transform: none; }
@@ -3228,7 +3225,6 @@
                  }
                  .action-row { width: 100%; }
                  .action-row form, .action-row button { width: 100%; }
-                 .ai-form-row { grid-template-columns: 1fr; }
                  .ai-diff { grid-template-columns: 1fr; }
                  .capture-head { padding: 1rem; }
                  .proposal { padding: 1rem; }
@@ -5883,7 +5879,7 @@
     =/  stack-attrs=mart
       :~  [%name "stack"]
           [%required ""]
-          [%pattern "[a-z][a-z0-9\\-]*"]
+          [%pattern "[a-z0-9][a-z0-9\\-]*"]
           [%placeholder "urbit-basics"]
           [%autocomplete "off"]
           [%autocapitalize "none"]

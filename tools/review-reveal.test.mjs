@@ -372,17 +372,24 @@ async function tab(t, exe) {
   return {
     run,
     send,
-    async open(url) {
-      await send("Page.navigate", { url });
-      for (let tries = 0; tries < 200; tries += 1) {
-        // a document still committing may refuse the call; one that never
-        // answers fails
-        const ready = await run(
-          "document.readyState === 'complete' && typeof htmx === 'object'",
-        ).catch((error) => { if (error.unanswered) throw error; return false; });
-        if (ready) break;
+    async open(url, attempts = 200) {
+      const destination = url.startsWith("data:") ? "data URL" : url;
+      const { errorText, loaderId } = await send("Page.navigate", { url });
+      if (errorText) assert.fail(`Page.navigate ${destination}: ${errorText}`);
+      assert.ok(loaderId, `Page.navigate ${destination} did not start a new document`);
+      let ready = false;
+      for (let tries = 0; tries < attempts; tries += 1) {
+        // The old document can still be ready, even at the very same URL.
+        const { frameTree } = await send("Page.getFrameTree");
+        if (frameTree.frame.loaderId === loaderId) {
+          ready = await run(
+            "document.readyState === 'complete' && typeof htmx === 'object'",
+          ).catch((error) => { if (error.unanswered) throw error; return false; });
+          if (ready) break;
+        }
         await sleep(25);
       }
+      assert.ok(ready, `Timed out waiting for ${destination} to load with htmx`);
       // count grade requests as htmx issues them, swaps as they settle,
       // toggles as the page sees them, and pages put back from history,
       // keeping the markup history had cached
@@ -466,12 +473,29 @@ exit 1
   await assert.rejects(tab(t, join(dir, "missing")), /ENOENT/);
 });
 
+test("open requires a new, ready document and reports navigation failures", async (t) => {
+  const exe = chromium();
+  if (!exe) { t.skip("no Chromium found"); return; }
+  const server = await ship(null);
+  t.after(server.close);
+  const browser = await tab(t, exe);
+  const url = server.origin + REVIEW;
+  await browser.open(url);
+  server.render = () => "<h1>Reloaded</h1>";
+  await browser.open(url);
+  assert.equal(await browser.run(`document.querySelector("h1").textContent`), "Reloaded");
+  await assert.rejects(browser.open(url + "#session"), /did not start a new document/);
+  await assert.rejects(browser.open("about:blank", 5), /Timed out waiting for about:blank to load with htmx/);
+  assert.equal(await browser.run("typeof window.settled"), "undefined");
+  await assert.rejects(browser.open("http://127.0.0.1:1/"), /Page.navigate .*net::ERR_UNSAFE_PORT/);
+});
+
 function styledPage(content) {
   const html = `<!doctype html><html><head>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>${styles}</style><script>${htmx}</script><script>${shell}</script>
     </head><body><main id="seer-app">${content}</main></body></html>`;
-  return `data:text/html;base64,${Buffer.from(html).toString("base64")}`;
+  return `data:text/html;charset=utf-8;base64,${Buffer.from(html).toString("base64")}`;
 }
 
 test("increased contrast gives panel dividers the same edge as inputs", async (t) => {
@@ -598,20 +622,71 @@ test("a keyboard save derives the card title and ID and leaves Front ready for a
       document.querySelector("details").open]`), ["front", "", true]);
   }
 });
+test("the question grid follows the available width across the mobile sidebar breakpoint", async (t) => {
+  const exe = chromium();
+  if (!exe) { t.skip("no Chromium found"); return; }
+  const browser = await tab(t, exe);
+  await browser.open(styledPage(`<div class="app-shell"><aside class="sidebar"></aside>
+    <div class="workspace"><div class="content"><section class="review-session">
+      <details class="assistant" open><summary class="assistant-bar">Ask about this card</summary>
+        <div class="assistant-body"><section class="ai-card"><form class="ai-form section">
+          <div class="ai-form-row">
+            <label><span>Action</span><select name="mode"><option>Ask a question</option></select></label>
+            <label><span>Your message</span><textarea name="question" placeholder="Ask about this card…"></textarea></label>
+            <label><span>Assistant</span><select name="model"><option>Choose an assistant</option></select></label>
+          </div>
+        </form></section></div>
+      </details>
+    </section></div></div></div>`));
+  for (const [width, columns] of [[390, 1], [512, 1], [540, 2], [600, 2], [650, 2], [651, 1], [800, 2], [1440, 3]]) {
+    await browser.send("Emulation.setDeviceMetricsOverride", {
+      width, height: 844, mobile: false, deviceScaleFactor: 1,
+    });
+    const [row, action, message, assistant] = await browser.run(`Array.from(
+      document.querySelectorAll(".ai-form-row, .ai-form-row select, .ai-form-row textarea"),
+      el => el.getBoundingClientRect().toJSON())`);
+    assert.ok(row.left >= 0 && row.right <= width, `grid fits at ${width}`);
+    assert.equal(action.left, row.left);
+    // Fractional grid tracks can leave a subpixel remainder at the end.
+    assert.ok(Math.abs(assistant.right - row.right) < 1, `assistant reaches the edge at ${width}`);
+    if (columns === 1) {
+      assert.ok(action.bottom < message.top && message.bottom < assistant.top);
+      assert.ok([action, message, assistant].every(field => field.width === row.width));
+    } else if (columns === 2) {
+      assert.ok(Math.abs(message.width - row.width) < 1, `message spans both columns at ${width}`);
+      assert.ok(message.bottom < action.top && action.right < assistant.left, `two controls below at ${width}`);
+      assert.equal(action.top, assistant.top);
+      assert.ok(Math.abs(action.width - assistant.width) < 1);
+    } else {
+      assert.ok(action.right < message.left && message.right < assistant.left);
+      assert.equal(action.bottom, message.bottom);
+      assert.equal(message.bottom, assistant.bottom);
+    }
+  }
+});
+
 test("Activity groups adjacent receipts by local day, not UTC day", async (t) => {
   const exe = chromium();
   if (!exe) { t.skip("no Chromium found"); return; }
   const browser = await tab(t, exe);
   await browser.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
-  const row = (iso) => `<details class="activity-row"><summary>
-    <time datetime="${iso}">${iso}</time></summary></details>`;
+  const row = (iso, details = "") => `<details class="activity-row"><summary>
+    <span class="activity-state"><time datetime="${iso}">${iso}</time></span></summary>
+    <div class="activity-detail">${details}</div></details>`;
+  const job = `<details class="technical"><summary>Technical details</summary>
+    <details class="reveal"><summary>Latest assistant task</summary>
+      <p>Deadline: <time datetime="2026-01-02T08:33:00Z">08:33 UTC</time></p>
+    </details></details>`;
   await browser.open(styledPage(`<div class="activity-list">${row("2026-01-02T08:30:00Z")}
-    ${row("2026-01-02T07:30:00Z")}${row("2026-01-01T23:00:00Z")}</div>`));
+    ${row("2026-01-02T07:30:00Z", job)}${row("2026-01-01T23:00:00Z")}</div>`));
   const groups = await browser.run(`Array.from(document.querySelector('.activity-list').children,
     child => child.tagName === 'H3' ? child.textContent : 'row')`);
   const days = await browser.run(`['2026-01-02', '2026-01-01'].map(date =>
     new Intl.DateTimeFormat(undefined, {dateStyle: 'medium'}).format(new Date(date + 'T12:00:00')))`);
   assert.deepEqual(groups, [days[0], "row", days[1], "row", "row"]);
+  assert.equal(await browser.run(`Array.from(document.querySelectorAll(".activity-list time")).every(stamp =>
+    stamp.textContent === new Intl.DateTimeFormat(undefined, stamp.closest("summary")
+      ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }).format(new Date(stamp.dateTime)))`), true);
 });
 
 test("a refused mobile add keeps the notice and draft together and retries with the new operation", async (t) => {
@@ -679,9 +754,11 @@ test("creation and subscription patterns reject malformed IDs in Chromium", asyn
   const [ship, stack] = patterns("subscription-form");
   const [created] = patterns("new-stack-form");
   const [card] = patterns("add-card-form");
-  for (const pattern of [created, card, stack]) {
-    assert.deepEqual(await allowed(pattern, ["a", "a-2", "2a", "A", "a/b"]), ["a", "a-2"]);
+  const ids = ["a", "a-2", "2a", "1deck", "0", "-a", "A", "a/b"];
+  for (const pattern of [created, card]) {
+    assert.deepEqual(await allowed(pattern, ids), ["a", "a-2"]);
   }
+  assert.deepEqual(await allowed(stack, ids), ["a", "a-2", "2a", "1deck", "0"]);
   assert.deepEqual(await allowed(ship, ["~zod", "~sampel-palnet", "zod", "~2"]), ["~zod", "~sampel-palnet"]);
 });
 
@@ -907,6 +984,39 @@ test("polls protect active controls and unfocused drafts but not nested actions"
     !!document.querySelector("#review-count")]`), ["Saved", true]);
 });
 
+test("source polls preserve sharing changes after blur and resume when reverted", async (t) => {
+  const exe = chromium();
+  if (!exe) { t.skip("no Chromium found"); return; }
+  const server = await ship(null);
+  t.after(server.close);
+  const browser = await tab(t, exe);
+  let status = "Loading";
+  server.render = () => pollRegion("sources-1", STACK, `<article class="context-source">
+    <details class="reveal" open><summary>Saved text and sharing</summary>
+      <form hx-post="${HOME}/actions/set-context-egress">
+        <fieldset class="context-picker">
+          <label><input type="checkbox" name="codex" value="1" checked>Codex</label>
+          <label><input type="checkbox" name="claude" value="1">Claude</label>
+        </fieldset>
+        <button type="submit">Save sharing permissions</button>
+      </form>
+    </details></article><article class="context-source">${status}</article>`);
+  await browser.open(server.origin + STACK);
+  const toggle = name => browser.run(`document.querySelector("input[name=${name}]").click();
+    document.querySelector("button").focus()`);
+  status = "Ready";
+  for (const [name, checked] of [["codex", []], ["claude", ["claude"]], ["codex", ["codex", "claude"]]]) {
+    await toggle(name);
+    await browser.run(`new Promise(resolve => document.addEventListener(
+      "htmx:afterRequest", () => resolve(true), { once: true }))`);
+    assert.deepEqual(await browser.run(`[document.activeElement.localName,
+      Array.from(document.querySelectorAll("input:checked"), input => input.name),
+      document.querySelector("article:last-child").textContent]`), ["button", checked, "Loading"]);
+  }
+  await browser.swap(() => toggle("claude"));
+  assert.equal(await browser.run(`document.querySelector("article:last-child").textContent`), "Ready");
+});
+
 test("question polls keep a reveal only for the same card and revision", async (t) => {
   const exe = chromium();
   if (!exe) { t.skip("no Chromium found"); return; }
@@ -1071,6 +1181,34 @@ test("Enter on a focused submit button submits instead of reentering the form", 
     button.focus()`);
   await browser.press("Enter");
   assert.equal(await browser.run("window.submits"), 1);
+});
+
+test("i opens only the selected Inbox proposal's rejection reason and focuses it", async (t) => {
+  const exe = chromium();
+  if (!exe) { t.skip("no Chromium found"); return; }
+  const browser = await tab(t, exe);
+  const proposal = id => `<article class="proposal" data-key-item="proposal|note|${id}" tabindex="-1">
+    <div class="proposal-body"><details class="reveal"><summary>Why this card?</summary></details>
+      <div class="decision-row" data-key-actions><form class="inline" hx-post="${HOME}/actions/reject-proposal">
+        <input type="hidden" name="proposal" value="${id}">
+        <details class="technical"><summary>Reason (optional)</summary>
+          <input name="reason" aria-label="Reason for rejection" maxlength="1024">
+        </details><button type="submit">Reject</button>
+      </form></div>
+    </div></article>`;
+  await browser.open(styledPage(`<div class="inbox-queue">${proposal("one")}${proposal("two")}</div>`));
+  await browser.run(`document.querySelector("article").focus()`);
+  await browser.press("j");
+  await browser.press("i");
+  assert.deepEqual(await browser.run(`[document.activeElement.name,
+    document.activeElement.form?.elements.proposal.value, document.querySelectorAll("details[open]").length]`),
+    ["reason", "two", 1]);
+  await browser.send("Input.insertText", { text: "Duplicate" });
+  await browser.press("Escape");
+  await browser.press("k");
+  await browser.press("i");
+  assert.deepEqual(await browser.run(`Array.from(document.querySelectorAll("[name=reason]"),
+    field => [field === document.activeElement, field.value])`), [[true, ""], [false, "Duplicate"]]);
 });
 
 test("the assistant shortcut follows the selected card past an open card", async (t) => {

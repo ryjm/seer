@@ -6786,10 +6786,14 @@
   =.  core  (do core [%new-item ~zod ~zod name %c1 'Card' *perm-config 'front' 'back'])
   =/  states  -:(send core owner %'GET' '/seer/learn/1deck.json' ~ ~)
   =/  card  -:(send core owner %'GET' '/seer/learn/1deck/c1.json' ~ ~)
+  =/  body  (crip "ship=~nec&stack=1deck&idempotency-epoch={(trip (peek-epoch ag))}&operation-id=follow")
+  =/  sent  (exchange ag owner %'POST' '/apps/seer/actions/import' ~ `(as-octs:mimes:html body))
+  =/  watch=card:agent:gall  [%pass /import/~nec/[name] %agent [~nec %seer] %watch /stack/[name]]
   =/  graded  (answer-form core 'grade' [~zod name %c1] 'good' `(head-revision-of core))
   ;:  weld
     (expect-eq !>(200) !>((status states)))
     (expect-eq !>(200) !>((status card)))
+    (expect-eq !>(%.y) !>((lien cards.sent |=(c=card:agent:gall =(c watch)))))
     (expect-eq !>(~) !>((peek-queue core.graded)))
     (expect-eq !>(1) !>((lent (review-timers cards.graded))))
   ==
