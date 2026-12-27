@@ -419,6 +419,23 @@ test("a failed run leaves the page free: the next request runs and refreshes onc
   assert.deepEqual(page.did, { loads: 2, posts: 1, refreshes: 1 });
 });
 
+test("an unexpected scheduler error leaves the next request free to run", async () => {
+  const stub = stubFetch(await files(await sha256Hex(await manifestBytes())));
+  let first = true;
+  let refreshes = 0;
+  const request = scheduler({
+    fetch: stub.fetch, base: "http://ship/", engine: stubEngine, refresh: () => refreshes++,
+    now() {
+      if (!first) return 1;
+      first = false;
+      throw new Error("clock failed");
+    },
+  });
+  await assert.rejects(request(reviewView(1)), /clock failed/);
+  await request(reviewView(1));
+  assert.equal(refreshes, 1);
+});
+
 // Holds the first weights fetch until release(); atWeights settles when a
 // run is parked there.
 async function heldRun(now = Date.now) {
@@ -940,6 +957,60 @@ function fakeWorker(reply) {
     terminate() { worker.terminated++; },
   };
   return worker;
+}
+
+test("a silent worker is terminated and the next request loads a new engine", async () => {
+  const stub = stubFetch(await files(await sha256Hex(await manifestBytes())));
+  const loading = fakeWorker();
+  loading.postMessage = () => {};
+  const predicting = fakeWorker(() => ({ loaded: true }));
+  const post = predicting.postMessage;
+  predicting.postMessage = (message) => { if (message.engine) post(message); };
+  const next = fakeWorker((message) => message.engine ? { loaded: true } : { rows: scores });
+  const workers = [loading, predicting, next];
+  let refreshes = 0;
+  const request = scheduler({
+    fetch: stub.fetch, base: "http://ship/", workerTimeoutMs: 50,
+    engine: workerEngine(() => workers.shift()), refresh: () => refreshes++,
+  });
+  for (const silent of [loading, predicting]) {
+    const [, warnings] = await quiet(() => request(reviewView(1)));
+    assert.match(warnings[0], /worker timed out/);
+    assert.equal(silent.terminated, 1);
+    assert.equal(refreshes, 0);
+    assert.equal(stub.posts.length, 0);
+  }
+  await request(reviewView(1));
+  assert.equal(stub.posts.length, 1);
+  assert.equal(refreshes, 1);
+});
+
+for (const phase of ["fetch", "body"]) {
+  test(`a stalled prediction ${phase} is aborted and a later request refreshes`, async () => {
+    const stub = stubFetch(await files(await sha256Hex(await manifestBytes())));
+    const { load, loaded } = engines();
+    let signal;
+    let refreshes = 0;
+    const request = scheduler({
+      base: "http://ship/", engine: load, fetchTimeoutMs: 50,
+      refresh: () => refreshes++,
+      fetch: async (url, init) => {
+        if (init.method !== "POST" || signal) return stub.fetch(url, init);
+        signal = init.signal;
+        const never = new Promise(() => {});
+        return phase === "fetch" ? never : { status: 200, json: () => never };
+      },
+    });
+    const [, warnings] = await quiet(() => request(reviewView(1)));
+    assert.match(warnings[0], /poke timed out/);
+    assert.equal(signal.aborted, true);
+    assert.equal(loaded[0].closed, 1);
+    assert.equal(refreshes, 0);
+    await request(reviewView(1));
+    assert.equal(loaded.length, 2);
+    assert.equal(stub.posts.length, 1);
+    assert.equal(refreshes, 1);
+  });
 }
 
 test("the worker engine loads once, then serves each predict until the worker fails", async () => {

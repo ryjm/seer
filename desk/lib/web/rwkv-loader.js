@@ -11,6 +11,9 @@
   var STORE_PATH = "/apps/seer/rwkv/";
   // how long an idle empty review goes between runs (see scheduler)
   var QUIET_MS = 60000;
+  // allow five minutes for large weights or a long replay
+  var FETCH_MS = 300000;
+  var WORKER_MS = 300000;
 
   async function sha256Hex(bytes) {
     var digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -28,16 +31,40 @@
     return hex.toLowerCase();
   }
 
+  // one deadline covers both headers and body, even if abort is ignored
+  async function fetchBody(deps, url, init, kind) {
+    var controller = new AbortController();
+    init.signal = controller.signal;
+    var timer;
+    var timeout = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        reject(new DOMException("rwkv: " + kind + " timed out", "TimeoutError"));
+        controller.abort();
+      }, deps.fetchTimeoutMs || FETCH_MS);
+    });
+    try {
+      var body = deps.fetch(url, init).then(function (res) {
+        if (kind === "poke" ? res.status !== 200 : !res.ok) {
+          var label = kind === "file" ? "fetch " + url : kind;
+          throw new Error("rwkv: " + label + " " + res.status);
+        }
+        return kind === "file" ? res.arrayBuffer() : res.json();
+      });
+      return await Promise.race([body, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // inStore: url is the ship's store entry for hex on this page's origin.
   // Only that request carries the session cookie, which the store needs,
   // and it may not redirect; every other host or path gets no cookies.
   // Outside the store, a new pin can reuse a still-cached URL.
-  async function fetchVerified(fetchFn, url, hex, inStore) {
-    var res = await fetchFn(url, inStore
+  async function fetchVerified(deps, url, hex, inStore) {
+    var buffer = await fetchBody(deps, url, inStore
       ? { credentials: "same-origin", redirect: "error" }
-      : { credentials: "omit", cache: "no-cache" });
-    if (!res.ok) throw new Error("rwkv: fetch " + url + " " + res.status);
-    var bytes = new Uint8Array(await res.arrayBuffer());
+      : { credentials: "omit", cache: "no-cache" }, "file");
+    var bytes = new Uint8Array(buffer);
     var got = await sha256Hex(bytes);
     if (got !== hex) {
       throw new Error("rwkv: hash mismatch for " + url);
@@ -112,7 +139,7 @@
   // until close().
   // One request is in flight at a time.
   function workerEngine(makeWorker) {
-    return function (engineBytes, weightBytes) {
+    return function (engineBytes, weightBytes, timeoutMs) {
       var worker = makeWorker();
       var waiting = null;
       var ended = null;
@@ -130,10 +157,17 @@
       }
       async function ask(message, transfer) {
         if (ended) throw new Error(ended);
-        var data = await new Promise(function (resolve) {
-          waiting = resolve;
-          worker.postMessage(message, transfer);
-        });
+        var timer = setTimeout(function () {
+          end("rwkv: engine worker timed out");
+        }, timeoutMs || WORKER_MS);
+        try {
+          var data = await new Promise(function (resolve) {
+            waiting = resolve;
+            worker.postMessage(message, transfer);
+          });
+        } finally {
+          clearTimeout(timer);
+        }
         if (data && data.error) throw new Error(data.error);
         if (!data || (message.engine ? data.loaded !== true : data.rows === undefined)) {
           throw new Error("rwkv: invalid worker reply");
@@ -185,9 +219,9 @@
     var url = previous
       ? "/~/scry/seer/rwkv/" + previous.events.length + "/" + previous.head + ".json"
       : CONFIG_URL;
-    var res = await deps.fetch(url, { credentials: "same-origin", redirect: "error" });
-    if (!res.ok) throw new Error("rwkv: config " + res.status);
-    var config = await res.json();
+    var config = await fetchBody(deps, url, {
+      credentials: "same-origin", redirect: "error",
+    }, "config");
     var base = config.revlog_base;
     if (config.fresh || config.head === null ||
         (!previous && base === undefined && config.revlog_count === undefined)) return config;
@@ -240,7 +274,7 @@
     // this page's store entry for a checked sha-256
     var storeUrl = function (hex) { return new URL(STORE_PATH + hex, deps.base).href; };
     var fetchFile = function (url, hex) {
-      return fetchVerified(deps.fetch, url, hex, url === storeUrl(hex));
+      return fetchVerified(deps, url, hex, url === storeUrl(hex));
     };
     var base = new URL(config.artifact_url, deps.base);
     // a manifest in the ship's store names its files by sha-256 there
@@ -258,7 +292,7 @@
       var engineBytes = await fetchFile(files[0].url, files[0].hex);
       var weightBytes = await fetchFile(files[1].url, files[1].hex);
       release(kept);
-      kept.engine = await deps.engine(engineBytes, weightBytes);
+      kept.engine = await deps.engine(engineBytes, weightBytes, deps.workerTimeoutMs);
       kept.files = key;
     }
     kept.manifest = manifestHash;
@@ -296,21 +330,20 @@
       if (kept && config.revlog_count !== undefined) {
         kept.replay = { events: config.revlog, head: config.head, epoch: config.idempotency_epoch };
       }
-      var res = await deps.fetch(POKE_URL, {
+      var receipt = await fetchBody(deps, POKE_URL, {
         method: "POST",
         credentials: "same-origin",
         redirect: "error",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: body,
-      });
-      if (res.status !== 200) throw new Error("rwkv: poke " + res.status);
-      var receipt = await res.json();
+      }, "poke");
       if (!receipt || receipt.status !== "ok" || receipt.action !== "rwkv-predictions" ||
           receipt.operation_id !== operationId || receipt.idempotency_epoch !== config.idempotency_epoch) {
         throw new Error("rwkv: invalid prediction receipt");
       }
       return body;
     } catch (err) {
+      if (err && err.name === "TimeoutError") release(held);
       console.warn(err);
       return null;
     } finally {
@@ -331,14 +364,17 @@
     var kept = {};
     async function loop() {
       var accepted = false;
-      do {
-        rerun = false;
-        lastStart = clock();
-        if (await run(deps, kept)) accepted = true;
-      } while (rerun);
-      var view = latest;
-      latest = null;
-      busy = null;
+      try {
+        do {
+          rerun = false;
+          lastStart = clock();
+          if (await run(deps, kept)) accepted = true;
+        } while (rerun);
+        var view = latest;
+      } finally {
+        latest = null;
+        busy = null;
+      }
       if (accepted && view.isConnected) deps.refresh();
     }
     // The review with nothing left to review polls every few seconds, and
@@ -370,7 +406,7 @@
       }
       if (quiet) return Promise.resolve();
       latest = view;
-      busy = loop();
+      busy = Promise.resolve().then(loop);
       return busy;
     };
   }

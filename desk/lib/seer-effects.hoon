@@ -454,6 +454,53 @@
   =.  diffs  ?~(deleted diffs (deletion-diffs op u.deleted diffs))
   $(ops t.ops)
 ::
+::  count what commit-preview and the final change update will stamp.
+::  keep the operation keys and digest intact for commit and approval.
+::
+++  validate-change
+  |=  $:  our=@p
+          now=@da
+          stacks=(map @tas stack)
+          versions=(map entity-key entity-version)
+          ops=(list state-operation)
+          preconditions=(list entity-precondition)
+          id=@tas
+          contexts=(map @tas context-source)
+      ==
+  ^-  plan-preview
+  =/  preview  (validate-plan our now stacks versions ops preconditions)
+  ?.  =(%ok status.preview)  preview
+  =/  before  *agent-view
+  =.  stacks.data.before  stacks
+  =/  after  before(stacks.data candidate.preview)
+  =/  changed=(set entity-key)  (silt ~[[%change our %root id]])
+  =/  keys  affected.preview
+  |-
+  ?~  keys
+    ?:  (lte ~(wyt in changed) 256)  preview
+    preview(status %budget-exhausted, reason %affected-limit, candidate stacks, affected ~, diffs ~)
+  =/  key  i.keys
+  ::  an already queued card, for example, stamps neither card nor parent.
+  ?:  =((agent-subject-at our key before) (agent-subject-at our key after))
+    $(keys t.keys)
+  =.  changed  (~(put in changed) key)
+  ::  a deleted stack already covers all its cards' sources.
+  ?:  ?&(=(%card kind.key) !(~(has by candidate.preview) scope.key))
+    $(keys t.keys)
+  =?  changed  =(%card kind.key)
+    (~(put in changed) [%stack our %root scope.key])
+  ?:  (entity-present key candidate.preview)  $(keys t.keys)
+  =/  scope=context-scope
+    ?:  =(%stack kind.key)  [%stack our id.key ~]
+    [%stack our scope.key `id.key]
+  =.  changed
+    %-  ~(rep by contexts)
+    |=  [[name=@tas source=context-source] acc=_changed]
+    ^-  (set entity-key)
+    ?.  ?&(active.source (scope-applies:ev scope scope.source))  acc
+    (~(put in acc) [%context our %root name])
+  $(keys t.keys)
+::
 ++  proposal-operations
   |=  draft=proposal
   ^-  (list state-operation)

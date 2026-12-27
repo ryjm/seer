@@ -84,6 +84,7 @@
   ==
 ++  render
   |=  $:  our=@p
+          now=@da
           watched=(set @tas)
           stacks=(map @tas stack)
           subscriptions=(map [@p @tas] stack)
@@ -1151,6 +1152,41 @@
         ;link(rel "icon", type "image/png", href "/apps/seer/tile.png");
         ;title: Seer
         ;script(src "/apps/seer/htmx-min.js");
+        ;script:'''
+                (function () {
+                  // a restored history entry has new nodes, even if its
+                  // markup contains the id of a previously submitted form.
+                  var stamped = new WeakSet();
+                  var selector = "input[type=hidden][name=operation-id]";
+                  function stamp(input) {
+                    if (stamped.has(input)) return;
+                    var base = input.dataset.operationBase || input.value;
+                    input.dataset.operationBase = base;
+                    var nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
+                    input.value = base.slice(0, 127 - nonce.length) + "-" + nonce;
+                    stamped.add(input);
+                  }
+                  function scan() {
+                    document.querySelectorAll("form " + selector).forEach(stamp);
+                  }
+                  function submitting(event) {
+                    var form = event.target.closest("form");
+                    var input = form && form.querySelector(selector);
+                    if (!input) return;
+                    stamp(input);
+                    // htmx has already collected the fields at this point.
+                    if (event.type === "htmx:configRequest") {
+                      event.detail.parameters["operation-id"] = input.value;
+                    }
+                  }
+                  document.addEventListener("DOMContentLoaded", scan);
+                  document.addEventListener("htmx:afterSwap", scan);
+                  document.addEventListener("htmx:oobAfterSwap", scan);
+                  document.addEventListener("htmx:historyRestore", scan);
+                  document.addEventListener("submit", submitting, true);
+                  document.addEventListener("htmx:configRequest", submitting);
+                })();
+                '''
         ;script:'''
                 (function () {
                   "use strict";
@@ -4468,9 +4504,9 @@
     |=  [change-id=@tas request=change-request]
     ^-  manx
     =/  preview
-      %:  validate-plan:effects
-        our  updated-at.request  stacks  versions.control
-        operations.request  preconditions.request
+      %:  validate-change:effects
+        our  now  stacks  versions.control
+        operations.request  preconditions.request  change-id  contexts
       ==
     =/  projection  (preview-json:effects preview 262.144)
     ;div
