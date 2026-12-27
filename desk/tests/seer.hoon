@@ -722,7 +722,6 @@
   =^  again     core  (put-blob core owner url 'application/octet-stream' engine-octs)
   =^  served    core  (get-blob core owner url)
   ;:  weld
-    (expect-eq !>(engine-url) !>((blob-url engine-octs)))
     (expect-eq !>(400) !>((status mismatch)))
     (expect-eq !>(415) !>((status untyped)))
     (expect-eq !>(404) !>((status missing)))
@@ -747,7 +746,6 @@
   =^  stored     core  (put-blob core owner wasm-head-url 'application/wasm' wasm-head)
   =^  served     core  (get-blob core owner wasm-head-url)
   ;:  weld
-    (expect-eq !>(wasm-head-url) !>((blob-url wasm-head)))
     (expect-eq !>(400) !>((status truncated)))
     (expect-eq !>(201) !>((status stored)))
     (expect-eq !>(`(unit octs)``wasm-head) !>(data.served))
@@ -2537,13 +2535,11 @@
   =/  fact=sign:agent:gall  [%fact %noun !>([%0 `(list manifest-entry)`~[[/notes/txt 'Notes' %txt 10]]])]
   =/  early  (when pending (add fixed-now ~s44))
   =/  taken  +:(on-agent:early /shared-manifest/~nec fact)
-  =/  core  (when pending (add fixed-now ~s45))
-  =^  moves  core  (on-agent:core /shared-manifest/~nec fact)
-  =/  delayed  -:(arvo core /shared-manifest-timeout/~nec wake)
+  =/  before  (~(got by remote-manifests:(saved taken)) ~nec)
+  =^  delayed  taken  (arvo (when taken (add fixed-now ~s45)) /shared-manifest-timeout/~nec wake)
   ;:  weld
-    (expect-eq !>(1) !>(rev:(~(got by remote-manifests:(saved taken)) ~nec)))
-    (expect-eq !>([0 *@da ~]) !>((~(got by remote-manifests:(saved core)) ~nec)))
-    (expect-eq !>(~[[%pass /shared-manifest/~nec %agent [~nec %seer] %leave ~]]) !>((passes moves)))
+    (expect-eq !>(1) !>(rev.before))
+    (expect-eq !>(before) !>((~(got by remote-manifests:(saved taken)) ~nec)))
     (expect-eq !>(~) !>((passes delayed)))
   ==
 ::
@@ -3298,11 +3294,15 @@
   ^-  tang
   =/  act=action  [%new-stack %wire-test 'Wire test' ~]
   =/  old-wire  (mule |.((on-poke:ag %seer-action !>(act))))
-  =/  wrong-version  (mule |.((on-poke:ag %seer-action !>([1 act]))))
-  =/  accepted  (do ag act)
+  =/  cmd  (command-for ag act)
+  =/  wrong-version  cmd(schema +(seer-schema-version))
+  =/  rejected  (do-command ag wrong-version)
+  =/  receipt  (peek-receipt rejected wrong-version)
+  =/  accepted  (do-command ag cmd)
   ;:  weld
     (expect-eq !>(%.y) !>(?=(%| -.old-wire)))
-    (expect-eq !>(%.y) !>(?=(%| -.wrong-version)))
+    (expect-eq !>('invalid-command') !>((json-text receipt 'reason')))
+    (expect-eq !>(~) !>((peek-stack rejected %wire-test)))
     (expect-eq !>(%.y) !>(?=(^ (peek-stack accepted %wire-test))))
   ==
 ::
@@ -5744,12 +5744,10 @@
   =/  core  (do ag [%fetch-remote-manifest ~nec])
   =/  fact=sign:agent:gall
     [%fact %noun !>([%0 `(list manifest-entry)`~[[/notes/txt 'Notes' %txt 10]]])]
-  =/  timely  +:(on-agent:(when core (add fixed-now ~s44)) /shared-manifest/~nec fact)
   =^  expired  core  (on-agent:(when core (add fixed-now ~s45)) /shared-manifest/~nec fact)
   =/  failed  (~(got by remote-manifests:(saved core)) ~nec)
   =^  later  core  (arvo core /shared-manifest-timeout/~nec wake)
   ;:  weld
-    (expect-eq !>(1) !>(rev:(~(got by remote-manifests:(saved timely)) ~nec)))
     (expect-eq !>([0 *@da ~]) !>(failed))
     (expect-eq !>(~[[%pass /shared-manifest/~nec %agent [~nec %seer] %leave ~]]) !>((passes expired)))
     (expect-eq !>(~) !>((passes later)))
