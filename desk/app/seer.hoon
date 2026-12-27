@@ -4554,13 +4554,14 @@
     =.  keep-packets  $(rows l.rows)
     $(rows r.rows)
   =/  keep-artifacts=(set @ux)
-    %-  silt
-    %+  weld
+    =/  from-provenance=(list @ux)
       (murn ~(val by provenance.state) |=(origin=provenance:seer-types artifact.origin))
-    %-  zing
-    %+  turn  ~(val by captures.state)
-    |=  session=capture
-    (murn ~(val by proposals.session) |=(draft=proposal artifact.draft))
+    =/  from-captures=(list @ux)
+      %-  zing
+      %+  turn  ~(val by captures.state)
+      |=  session=capture
+      (murn ~(val by proposals.session) |=(draft=proposal artifact.draft))
+    (silt (weld from-provenance from-captures))
   =/  kept
     (collect-unused:memory now.bol (sub now.bol ~d30) keep-packets keep-snapshots keep-artifacts evidence.state learning.state)
   [~ state(evidence evidence.kept, learning store.kept)]
