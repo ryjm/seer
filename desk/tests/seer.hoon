@@ -5059,6 +5059,47 @@
     (expect-eq !>((peek-stack graded %s1)) !>((peek-stack refused %s1)))
   ==
 ::
+++  test-provider-plan-compares-blank-originals
+  ^-  tang
+  =/  core  (do ag [%new-stack %s1 'Stack' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %a 'A' *perm-config 'front' ''])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %b 'B' *perm-config '' 'back'])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %c 'C' *perm-config ' ' ''])
+  =.  core  (do core [%answered-item ~zod %s1 %c %good])
+  =.  core  (connect core %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%request-change %plan %library profile 'Update cards' %.y])
+  =/  finish
+    |=  extra=@t
+    ^-  agent:gall
+    =/  text
+      %+  rap  3
+      :~  '{"summary":"Update","operations":['
+          '{"kind":"edit-card","stack_id":"s1","card_id":"a","title":"A","front":"front","back":"filled","original_title":"A","original_front":"front"'
+          extra
+          '},{"kind":"delete-card","stack_id":"s1","card_id":"b","original_title":"B","original_front":"","original_back":"back"},'
+          '{"kind":"queue-card","stack_id":"s1","card_id":"c","original_title":"C","original_front":" ","original_back":""}],"citations":[]}'
+      ==
+    =/  body  (sse-body ~[(codex-message text) (codex-completed 10 5)])
+    +:(arvo core (request-wire %change %plan 1) (finished 200 ~ body))
+  =/  rejected
+    |=  extra=@t
+    ^-  tang
+    (expect-eq !>(%failed) !>(status:(~(got by changes:(peek-ai (finish extra))) %plan)))
+  =/  staged  (finish ',"original_back":""')
+  =/  request  (~(got by changes:(peek-ai staged)) %plan)
+  =/  done  (do staged [%apply-change %plan (fall plan.request 0x0)])
+  =/  after  (need (peek-stack done %s1))
+  ;:  weld
+    (expect-eq !>(%ready) !>(status.request))
+    (expect-eq !>(['A' 'front' 'filled']) !>((item-text:effects (~(got by items.after) %a))))
+    (expect-eq !>(%.n) !>((~(has by items.after) %b)))
+    (expect-eq !>(%.y) !>((~(has by review-items.after) %c)))
+    (rejected '')
+    (rejected ',"original_back":null')
+    (rejected ',"original_back":" "')
+  ==
+::
 ++  test-provider-card-plan-refuses-stale-and-omitted
   ^-  tang
   =/  core  pending-card-plan

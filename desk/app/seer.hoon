@@ -5164,31 +5164,32 @@
     ==
   ?~  kind  ~
   =/  field
-    |=  [name=@t required=?]
+    |=  [name=@t rule=?(%optional %present %nonblank)]
     ^-  (unit @t)
     =/  value  (get-string:net row name)
-    ?~  value  ?:(required ~ `'')
+    ?~  value  ?:(=(%optional rule) `'' ~)
     ?:  (gth (met 3 u.value) 16.000)  ~
     ?:  (lien (trip u.value) |=(ch=@ =(0 ch)))  ~
-    ?:  ?&(required =('' (crip (trim-tape:oa (trip u.value)))))  ~
+    ?:  ?&(=(%nonblank rule) =('' (crip (trim-tape:oa (trip u.value)))))  ~
     value
-  =/  stack-required  %.y
   =/  card-required  ?=(?(%create-card %edit-card %delete-card %queue-card) u.kind)
   =/  title-required  ?=(?(%create-stack %rename-stack %create-card %edit-card) u.kind)
-  =/  body-required  ?=(?(%create-card %edit-card) u.kind)
+  =/  body-rule  ?:(?=(?(%create-card %edit-card) u.kind) %nonblank %optional)
   =/  original-title-required  ?=(?(%rename-stack %delete-stack %edit-card %delete-card %queue-card) u.kind)
-  =/  original-body-required  ?=(?(%edit-card %delete-card %queue-card) u.kind)
-  =/  stack  (field 'stack_id' stack-required)
-  =/  card  (field 'card_id' card-required)
-  =?  card  ?&(?=(%create-card u.kind) =(`'' (field 'card_id' %.n)))
-    =/  derived  (title-slug (fall (field 'title' %.n) ''))
+  ::  An original is a comparison, not new text. Even a blank side must
+  ::  be supplied so that +operation-error can check it byte for byte.
+  =/  original-rule  ?:(?=(?(%edit-card %delete-card %queue-card) u.kind) %present %optional)
+  =/  stack  (field 'stack_id' %nonblank)
+  =/  card  (field 'card_id' ?:(card-required %nonblank %optional))
+  =/  title  (field 'title' ?:(title-required %nonblank %optional))
+  =?  card  ?&(?=(%create-card u.kind) =(`'' (field 'card_id' %optional)))
+    =/  derived  (title-slug (fall title ''))
     ?:(=('' derived) ~ `derived)
-  =/  title  (field 'title' title-required)
-  =/  front  (field 'front' body-required)
-  =/  back  (field 'back' body-required)
-  =/  original-title  (field 'original_title' original-title-required)
-  =/  original-front  (field 'original_front' original-body-required)
-  =/  original-back  (field 'original_back' original-body-required)
+  =/  front  (field 'front' body-rule)
+  =/  back  (field 'back' body-rule)
+  =/  original-title  (field 'original_title' ?:(original-title-required %nonblank %optional))
+  =/  original-front  (field 'original_front' original-rule)
+  =/  original-back  (field 'original_back' original-rule)
   ?:  ?|  ?=(~ stack)  ?=(~ card)  ?=(~ title)  ?=(~ front)  ?=(~ back)
           ?=(~ original-title)  ?=(~ original-front)  ?=(~ original-back)
       ==

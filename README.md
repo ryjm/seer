@@ -591,7 +591,9 @@ derived from its title (lowercase letters and digits, runs of anything else
 become one dash, `card-` before a leading digit, at most 48 characters
 including the prefix); an existing card with that id is a
 validation conflict, not an overwrite. Preview discloses before/after text
-and review effects. For `delete-card` and `queue-card`, Seer checks the
+and review effects. For edits, deletions and queue operations, supply both
+original card sides exactly, including an empty string for a blank side.
+For `delete-card` and `queue-card`, Seer checks the
 selected card's incarnation, content revision, and review revision when the
 provider responds and again at approval. Approval also checks the plan
 digest. A conflict changes no library entities and requires a new plan.
