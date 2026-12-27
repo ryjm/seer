@@ -974,10 +974,11 @@
       [?~(profile.inputs ~ `provider.u.profile.inputs) `(request-deadline now kind.key)]
     ::  Direct generation sends its POST on claim. Toil first subscribes
     ::  to the conversation and sends its prompt on the initial fact.
-    =/  issued  ?&(?=(^ profile.inputs) !=(`%toil provider))
+    =/  running  =(%running execution.job)
+    =/  issued  ?&(running ?=(^ profile.inputs) !=(`%toil provider))
     %=  job
       attempt                attempt
-      deadline               deadline
+      deadline               ?:(running deadline ~)
       checkpoint             ?:(issued %provider-started ?~(packet %none %context-frozen))
       provider               provider
       model-id               ?~(profile.inputs %none id.u.profile.inputs)
@@ -1031,12 +1032,13 @@
           !=(%running execution.u.work.prev)
       ==
     =/  job  (fall old *work-record)
-    ::  A retry can be answered from memory without ever reaching +claim-work.
-    =?  job  ?&  ?=(?(%question %change) kind.key)
-                 =(%failed execution.job)
-                 ?=(?(%queued %succeeded) execution.next-work)
-             ==
-      *work-record
+    ::  A retry can wait for an account or finish from memory without dispatch.
+    =/  retry
+      ?&  ?=(?(%question %change) kind.key)
+          ?=([~ %failed *] work.prev)
+          ?=(?(%queued %succeeded) execution.next-work)
+      ==
+    =?  job  retry  *work-record
     =.  job
       %=  job
         execution   execution.next-work
@@ -1044,6 +1046,7 @@
         updated-at  now
       ==
     =?  job  claimed  (claim-work key job attempt.next-work)
+    =?  job  retry  (claim-work key job +(attempt.next-work))
     =?  job  ?=(?(%succeeded %failed %cancelled) execution.job)
       %=  job
         retryable    =(%failed execution.job)
@@ -1056,6 +1059,8 @@
           ?:  =(%cancelled execution.job)  `%cancelled
           stop-reason.job
       ==
+    =?  job  ?=([~ %outcome-unknown %timeout] failure.control)
+      job(effect %unknown, stop-reason `%timeout)
     control(jobs (~(put by jobs.control) key job))
   ++  card
     |=  [who=@p stak=@tas id=@tas]
