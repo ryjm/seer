@@ -3592,7 +3592,7 @@
     (crip (scag (need (find "\"" value)) value))
   =/  send-model
     |=  id=@t
-    =/  fields  'return=review&owner=~zod&stack=s1&item=c2&question=Explain&mode=ask&max-bytes=65536&excerpt-bytes=32768'
+    =/  fields  (cat 3 'return=review&owner=~zod&stack=s1&item=c2&question=Explain&mode=ask&max-bytes=65536&excerpt-bytes=32768' (version-query core %card ~zod %s1 %c2))
     =/  body  (crip "{(trip fields)}&model={(trip id)}&idempotency-epoch={(trip (peek-epoch core))}&operation-id=ask")
     =/  sent  (exchange core owner %'POST' '/apps/seer/actions/ask-card' ~ `(as-octs:mimes:html body))
     =/  request  req:(snag 0 (requests cards.sent))
@@ -3642,6 +3642,7 @@
     |=  [ref=* pax=*]
     ^-  (unit (unit))
     ?+  pax  [~ ~]
+      [%cd %'~zod' %$ @ ~]  ``~
       [%gu %'~zod' %toil @ %$ ~]  ``!=(version 0)
       [%gx %'~zod' %toil @ %contract %json ~]
         ``(json-object ~[['contract_version' (numb:enjs:format version)]])
@@ -3723,7 +3724,7 @@
   =/  core  (connect rwkv-deck %codex)
   =/  submit
     |=  [version=@ud model=@t]
-    =/  fields  'return=review&owner=~zod&stack=s1&item=c2&question=Explain&mode=ask&max-bytes=65536&excerpt-bytes=32768'
+    =/  fields  (cat 3 'return=review&owner=~zod&stack=s1&item=c2&question=Explain&mode=ask&max-bytes=65536&excerpt-bytes=32768' (version-query core %card ~zod %s1 %c2))
     =/  body  (crip "{(trip fields)}&model={(trip model)}&idempotency-epoch={(trip (peek-epoch core))}&operation-id=ask")
     =/  sent  (exchange-with-toil version core owner %'POST' '/apps/seer/actions/ask-card' ~ `(as-octs:mimes:html body))
     (passes cards.sent)
@@ -3770,7 +3771,7 @@
   =/  modes
     |=  choice=@t
     =/  fields  'return=review&owner=~zod&stack=s1&item=c2&question=Explain&max-bytes=65536&excerpt-bytes=32768&mode='
-    =/  ai  (post 'ask-card' (cat 3 fields choice))
+    =/  ai  (post 'ask-card' (rap 3 fields choice (version-query core %card ~zod %s1 %c2) ~))
     (turn ~(val by questions.ai) |=(q=card-question mode.q))
   =/  targets
     |=  choice=@t
@@ -3802,7 +3803,7 @@
         "&idempotency-epoch="  (trip (peek-epoch c))  "&operation-id=submit"
       ==
     (exchange c owner %'POST' url ~ `(as-octs:mimes:html body))
-  =/  ask  'return=review&owner=~zod&stack=s1&item=c1&question=Explain&mode=ask&context-note=1'
+  =/  ask  (cat 3 'return=review&owner=~zod&stack=s1&item=c1&question=Explain&mode=ask&context-note=1' (version-query core %card ~zod %s1 %c1))
   =/  active  (post core 'ask-card' (cat 3 ask '&context-id=1&context-other=0'))
   =/  removed  (do core [%remove-context-source %note])
   =/  stale  (post removed 'ask-card' ask)
@@ -5333,6 +5334,141 @@
     (expect-eq !>([`'HX-Request' `'HX-Request']) !>([vary.full vary.swap]))
   ==
 ::
+++  version-query
+  |=  [core=agent:gall key=entity-key]
+  ^-  @t
+  =/  ver  (need (peek-version core key))
+  (crip "&incarnation={(scow %ud incarnation.ver)}&content-revision={(scow %ud content-revision.ver)}")
+::
+++  post-form
+  |=  [core=agent:gall route=@t fields=@t]
+  ^-  [receipt=operation-receipt res=simple-payload:http cards=(list card:agent:gall) core=agent:gall]
+  =/  epoch  (peek-epoch core)
+  =/  url  (cat 3 '/apps/seer/actions/' route)
+  =/  body  (rap 3 fields '&idempotency-epoch=' epoch '&operation-id=submit' ~)
+  =/  sent  (exchange core owner %'POST' url ~ `[(met 3 body) body])
+  =/  receipt  (~(got by receipts.operating:(saved core.sent)) [(slav %da epoch) 'submit'])
+  [receipt sent]
+::
+++  test-delete-forms-refuse-replacements
+  ^-  tang
+  =/  core  navigation
+  =/  page  -:(send core owner %'GET' '/apps/seer/stack/~zod/s1' ~ ~)
+  =/  shown
+    |=  n=@ud
+    =/  inc  (snag n (form-values page "incarnation"))
+    =/  rev  (snag n (form-values page "content-revision"))
+    (crip "&incarnation={(trip inc)}&content-revision={(trip rev)}")
+  =/  card-fields  'stack=s1&item=c1'
+  =/  deleted  (do core [%delete-item %s1 %c1])
+  =/  replaced  (do deleted [%new-item ~zod ~zod %s1 %c1 'Other' *perm-config 'new' 'answer'])
+  =/  absent  (post-form deleted 'delete-item' (cat 3 card-fields (shown 1)))
+  =/  old-card  (post-form replaced 'delete-item' (cat 3 card-fields (shown 1)))
+  =/  current  (version-query replaced %card ~zod %s1 %c1)
+  =/  new-card  (post-form replaced 'delete-item' (cat 3 card-fields current))
+  =/  missing  (post-form replaced 'delete-item' card-fields)
+  =/  invalid  (post-form replaced 'delete-item' (cat 3 card-fields '&incarnation=x&content-revision=1'))
+  =/  gone  (do core [%delete-stack ~zod %s1])
+  =/  next  (do gone [%new-stack %s1 'Another' ~])
+  =/  old-stack  (post-form next 'delete-stack' (cat 3 'stack=s1' (shown 0)))
+  =/  new-stack  (post-form next 'delete-stack' (cat 3 'stack=s1' (version-query next %stack ~zod %root %s1)))
+  ;:  weld
+    (expect-eq !>((version-query core %card ~zod %s1 %c1)) !>((shown 1)))
+    (expect-eq !>((version-query core %stack ~zod %root %s1)) !>((shown 0)))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old-card reason.receipt.old-card]))
+    (expect-eq !>((peek-stack replaced %s1)) !>((peek-stack core.old-card %s1)))
+    (expect-eq !>(%stale-form) !>(reason.receipt.absent))
+    (expect-eq !>(%stale-form) !>(reason.receipt.missing))
+    (expect-eq !>(%stale-form) !>(reason.receipt.invalid))
+    (expect-eq !>(%ok) !>(status.receipt.new-card))
+    (expect-eq !>(~) !>(items:(need (peek-stack core.new-card %s1))))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old-stack reason.receipt.old-stack]))
+    (expect-eq !>((peek-stack next %s1)) !>((peek-stack core.old-stack %s1)))
+    (expect-eq !>(%ok) !>(status.receipt.new-stack))
+    (expect-eq !>(~) !>((peek-stack core.new-stack %s1)))
+  ==
+::
+++  test-assistant-form-refuses-replacement
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =/  page  -:(show core)
+  =/  inc  (snag 0 (form-values page "incarnation"))
+  =/  rev  (snag 0 (form-values page "content-revision"))
+  =/  old  (crip "&incarnation={(trip inc)}&content-revision={(trip rev)}")
+  =/  changed  (do core [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
+  =/  gone  (do core [%delete-item %s1 %c1])
+  =/  next  (do gone [%new-item ~zod ~zod %s1 %c1 'Another' *perm-config 'front' 'back'])
+  =/  submit
+    |=  [c=agent:gall mode=@t fence=@t]
+    =/  fields  'return=review&owner=~zod&stack=s1&item=c1&question=Explain&model=codex-test&max-bytes=65536&excerpt-bytes=32768&mode='
+    (post-form c 'ask-card' (rap 3 fields mode fence ~))
+  =/  edited  (submit changed 'edit' old)
+  =/  stale  (submit next 'edit' old)
+  =/  ask  (submit next 'ask' old)
+  =/  fresh  (submit next 'edit' (version-query next %card ~zod %s1 %c1))
+  ;:  weld
+    (expect-eq !>((version-query core %card ~zod %s1 %c1)) !>(old))
+    (expect-eq !>(%stale-form) !>(reason.receipt.edited))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.stale reason.receipt.stale]))
+    (expect-eq !>(%stale-form) !>(reason.receipt.ask))
+    (expect-eq !>(~) !>((requests cards.stale)))
+    (expect-eq !>(~) !>(questions:(peek-ai core.stale)))
+    (expect-eq !>(evidence:(saved next)) !>(evidence:(saved core.stale)))
+    (expect-eq !>((peek-stack next %s1)) !>((peek-stack core.stale %s1)))
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>(1) !>((lent (requests cards.fresh))))
+  ==
+::
+++  test-retry-rechecks-only-edit-subjects
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  retry
+    |=  mode=assistant-mode
+    =/  sent  (do core [%ask-card %q1 ~zod %s1 %c1 mode profile 'Explain' ~ 65.536 32.768])
+    =/  failed  +:(arvo sent (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+    =/  changed  (do failed [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
+    (post-form changed 'retry-card-question' 'return=review&owner=~zod&stack=s1&question-id=q1')
+  =/  edit  (retry %edit)
+  =/  ask  (retry %ask)
+  =/  question  (~(got by questions:(peek-ai core.ask)) %q1)
+  =/  packet  (~(got by packets.evidence:(peek-ai core.ask)) (need packet.question))
+  ;:  weld
+    (expect-eq !>([%conflict %content-conflict]) !>([status.receipt.edit reason.receipt.edit]))
+    (expect-eq !>(~) !>((requests cards.edit)))
+    (expect-eq !>(%ok) !>(status.receipt.ask))
+    (expect-eq !>(1) !>((lent (requests cards.ask))))
+    (expect-eq !>(['Changed' 'new' 'text']) !>([title front back]:request.packet))
+  ==
+::
+++  test-sharing-form-keeps-revocation
+  ^-  tang
+  =/  core  (do navigation [%add-context-source %note [%stack ~zod %s1 ~] %note 'Note' '' 'Text'])
+  =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =/  page  -:(send core owner %'GET' '/apps/seer/stack/~zod/s1' ~ ~)
+  =/  seen  (snag 0 (form-values page "policy-revision"))
+  =/  revoked  (do core [%set-context-egress %note ~])
+  =/  source  (~(got by contexts:(peek-ai revoked)) %note)
+  =/  current  (scot %ud policy-revision.source)
+  =/  fields  'return=inbox&context-id=note&codex=1&claude=1&policy-revision='
+  =/  missing  (post-form revoked 'set-context-egress' 'context-id=note&codex=1')
+  =/  malformed  (post-form revoked 'set-context-egress' (cat 3 fields 'bad'))
+  =/  stale  (post-form revoked 'set-context-egress' (cat 3 fields seen))
+  =/  replay  (post-form core.stale 'set-context-egress' (cat 3 fields current))
+  =/  fresh  (post-form revoked 'set-context-egress' (cat 3 'return=inbox&context-id=note&claude=1&policy-revision=' current))
+  =/  updated  (~(got by contexts:(peek-ai core.fresh)) %note)
+  ;:  weld
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.stale reason.receipt.stale]))
+    (expect-eq !>(%stale-form) !>(reason.receipt.missing))
+    (expect-eq !>(%stale-form) !>(reason.receipt.malformed))
+    (expect-eq !>(~) !>(egress:(~(got by contexts:(peek-ai core.stale)) %note)))
+    (expect-eq !>(source) !>((~(got by contexts:(peek-ai core.replay)) %note)))
+    (expect-eq !>(%.y) !>(?=(^ (find "different submitted content" (trip q:(need data.res.replay))))))
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>((silt ~[%claude])) !>(egress.updated))
+    (expect-eq !>(+(policy-revision.source)) !>(policy-revision.updated))
+  ==
+::
 ++  test-numbered-work-forms
   ^-  tang
   =/  core  (do ag [%new-stack %s1 'Stack' ~])
@@ -5346,16 +5482,14 @@
   =.  core  (do core [%propose-change plan 'Create' 'Stack' ~[op] fences])
   =/  post
     |=  [act=action fields=@t]
-    =/  url  (cat 3 '/apps/seer/actions/' -.act)
-    =/  epoch  (peek-epoch core)
-    =/  body  (rap 3 fields '&return=inbox&idempotency-epoch=' epoch '&operation-id=submit' ~)
-    =/  sent  (exchange core owner %'POST' url ~ `[(met 3 body) body])
-    =/  cmd  (make-command (slav %da epoch) 'submit' act)
-    (json-text (peek-receipt core.sent cmd) 'status')
+    =/  receipt  receipt:(post-form core -.act (cat 3 fields '&return=inbox'))
+    ?.  =(-.act action.receipt)  'wrong-action'
+    (scot %tas status.receipt)
+  =/  discard  (cat 3 'capture=2cap&proposals-digest=' (scot %ux (shax (jam ~))))
   ;:  weld
     (expect-eq !>('ok') !>((post [%rename-context-source web 'New'] 'context-id=1web&label=New')))
     (expect-eq !>('ok') !>((post [%cancel-work [%context ~zod %root web]] 'work-kind=context&work-owner=~zod&work-scope=root&work-id=1web')))
-    (expect-eq !>('ok') !>((post [%discard-capture cap] 'capture=2cap')))
+    (expect-eq !>('ok') !>((post [%discard-capture cap] discard)))
     (expect-eq !>('ok') !>((post [%reject-change plan] 'change-id=3plan')))
   ==
 
@@ -5604,7 +5738,10 @@
     (expect-eq !>(%.n) !>((current [%subscriptions ~])))
   ==
 ::
-++  staged-proposal
+++  staged-proposal  (stage-with-reason 'Reason')
+::
+++  stage-with-reason
+  |=  reason=@t
   ^-  [core=agent:gall digest=@ux]
   =/  core  (do ag [%new-stack %s1 'One' ~])
   =.  core  (connect core %codex)
@@ -5619,9 +5756,57 @@
   =/  fences=(list entity-precondition)
     ~[[[%stack ~zod %root %s1] (peek-version core %stack ~zod %root %s1) %.n %.n] [[%card ~zod %s1 %c1] ~ %.y %.y]]
   =.  core
-    (do core [%stage-card %cap %p1 %s1 %c1 'Card' 'front' 'back' 'Reason' 'Source' 'Owner' 'Goal' 'Claim' 'New' 'Caveat' packet.session ~[[(need snapshot.source) 0 6 'Source']] fences])
-  =/  digest  (shax (jam [~zod ~[[%create-card %s1 %c1 'Card' 'front' 'back' '' '' '']] fences]))
-  [core digest]
+    (do core [%stage-card %cap %p1 %s1 %c1 'Card' 'front' 'back' reason 'Source' 'Owner' 'Goal' 'Claim' 'New' 'Caveat' packet.session ~[[(need snapshot.source) 0 6 'Source']] fences])
+  =/  page  -:(send core owner %'GET' '/apps/seer/inbox' ~ ~)
+  [core (slav %ux (snag 0 (form-values page "digest")))]
+::
+++  test-approval-requires-reviewed-evidence
+  ^-  tang
+  =/  old  staged-proposal
+  =/  next  (stage-with-reason 'A different rationale')
+  =/  approve
+    |=  digest=@ux
+    (post-form core.next 'approve-proposal' (cat 3 'capture=cap&proposal=p1&digest=' (scot %ux digest)))
+  =/  stale  (approve digest.old)
+  =/  fresh  (approve digest.next)
+  =/  before  (peek-ai core.next)
+  =/  after  (peek-ai core.stale)
+  ;:  weld
+    (expect-eq !>([%conflict %plan-digest-mismatch]) !>([status.receipt.stale reason.receipt.stale]))
+    (expect-eq !>(captures.before) !>(captures.after))
+    (expect-eq !>(artifacts.learning.before) !>(artifacts.learning.after))
+    (expect-eq !>(~) !>(items:(need (peek-stack core.stale %s1))))
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>(%.y) !>((~(has by items:(need (peek-stack core.fresh %s1))) %c1)))
+    (expect-eq !>(1) !>(approved:(~(got by captures:(peek-ai core.fresh)) %cap)))
+  ==
+::
+++  test-discard-refuses-later-proposals
+  ^-  tang
+  =/  core  core:staged-proposal
+  =/  session  (~(got by captures:(peek-ai core)) %cap)
+  =/  first  (~(got by proposals.session) %p1)
+  =/  fences=(list entity-precondition)
+    ~[[[%stack ~zod %root %s1] (peek-version core %stack ~zod %root %s1) %.n %.n] [[%card ~zod %s1 %c2] ~ %.y %.y]]
+  =/  next
+    (do core [%stage-card %cap %p2 %s1 %c2 'Another' 'other' 'back' 'Reason' 'Source' 'Owner' 'Goal' 'Claim' 'New' 'Caveat' packet.session citations.first fences])
+  =/  discard
+    |=  shown=agent:gall
+    =/  page  -:(send shown owner %'GET' '/apps/seer/inbox' ~ ~)
+    =/  digest  (snag 0 (form-values page "proposals-digest"))
+    (post-form next 'discard-capture' (cat 3 'capture=cap&proposals-digest=' digest))
+  =/  stale  (discard core)
+  =/  fresh  (discard next)
+  =/  left  (~(got by captures:(peek-ai core.stale)) %cap)
+  =/  closed  (~(got by captures:(peek-ai core.fresh)) %cap)
+  ;:  weld
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.stale reason.receipt.stale]))
+    (expect-eq !>(2) !>(~(wyt by proposals.left)))
+    (expect-eq !>(0) !>(rejected.left))
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>(~) !>(proposals.closed))
+    (expect-eq !>(2) !>(rejected.closed))
+  ==
 ::
 ++  test-proposal-warns-live-stack-watchers
   ^-  tang
@@ -6324,9 +6509,9 @@
   =.  core  (do-command core restage)
   =.  session  (~(got by captures:(peek-ai core)) %cap)
   =/  fresh  (~(got by proposals.session) %fresh)
-  =/  digest
-    (shax (jam [~zod ~[[%create-card %s1 %c1 'Candidate' 'front' 'back' '' '' '']] preconditions.fresh]))
-  =.  core  (do core [%approve-proposal %cap %fresh digest])
+  =/  st  (saved core)
+  =/  preview  (proposal-preview:effects ~zod fixed-now stacks.st versions.operating.st fresh evidence.st learning.st)
+  =.  core  (do core [%approve-proposal %cap %fresh digest.preview])
   =/  after  (peek-ai core)
   =/  approved  (~(got by artifacts.learning.after) (need artifact.fresh))
   =/  card  (~(got by items:(need (peek-stack core %s1))) %c1)

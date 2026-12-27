@@ -990,6 +990,7 @@
         =method   "post"
         =action   "/apps/seer/actions/set-context-egress"
         =hx-post  "/apps/seer/actions/set-context-egress"
+        ;input(type "hidden", name "policy-revision", value (scow %ud policy-revision.source));
         ;input(type "hidden", name "context-id", value (trip id.source));
         ;*  (context-return-fields scope.source)
         ;fieldset.context-picker
@@ -2198,6 +2199,18 @@
                     || !d.target.id.startsWith("questions-")) { return; }
                   const page = document.createElement("template");
                   page.innerHTML = d.serverResponse;
+                  function refreshVersion(current, updated, action) {
+                    const selector = 'form[action="/apps/seer/actions/' + action + '"]';
+                    const fields = current.querySelector(selector)?.elements;
+                    const fresh = updated.querySelector(selector)?.elements;
+                    if (!fields || !fresh) return;
+                    for (const key of ["owner", "stack", "item", "incarnation"]) {
+                      if (fields.namedItem(key)?.value !== fresh.namedItem(key)?.value) return;
+                    }
+                    const field = fields.namedItem("content-revision");
+                    const next = fresh.namedItem("content-revision");
+                    if (field && next) field.value = next.value;
+                  }
                   const session = d.target.closest("[data-review]");
                   if (session) {
                     const card = session.querySelector("[data-review-card]");
@@ -2209,8 +2222,12 @@
                       d.target.setAttribute("hx-select-oob", "#review-count");
                       d.target = session;
                       d.selectOverride = "#session";
-                    } else if (card.querySelector(".flip").dataset.persist !==
-                               next.querySelector(".flip").dataset.persist) {
+                      return;
+                    }
+                    refreshVersion(session, page.content, "ask-card");
+                    refreshVersion(session, page.content, "delete-item");
+                    if (card.querySelector(".flip").dataset.persist !==
+                        next.querySelector(".flip").dataset.persist) {
                       card.replaceWith(next);
                       htmx.process(next);
                     }
@@ -2219,6 +2236,9 @@
                   const item = d.target.closest(".item");
                   const updated = page.content.getElementById(d.target.id)?.closest(".item");
                   if (!updated) { return; }
+                  refreshVersion(item, updated, "ask-card");
+                  refreshVersion(item, updated, "delete-item");
+                  refreshVersion(document, page.content, "delete-stack");
                   for (const selector of [".item-copy", ".card-content"]) {
                     const current = item.querySelector(selector);
                     const replacement = updated.querySelector(selector);
@@ -4768,6 +4788,7 @@
               =method   "post"
               =action   "/apps/seer/actions/discard-capture"
               =hx-post  "/apps/seer/actions/discard-capture"
+              ;input(type "hidden", name "proposals-digest", value (scow %ux (shax (jam proposals.session))));
               ;input(type "hidden", name "capture", value (tas-tape capture-id));
               ;button.danger(type "submit"): Discard draft
             ==
@@ -4790,7 +4811,7 @@
     |=  [capture-id=@tas proposal-id=@tas draft=proposal]
     ^-  manx
     =/  preview
-      (proposal-preview:effects our created-at.draft stacks versions.control draft)
+      (proposal-preview:effects our created-at.draft stacks versions.control draft evidence learning)
     =/  projection  (preview-json:effects preview 262.144)
     =/  conflict=?
       ?|(!=(%ok status.preview) !(projection-complete projection))
@@ -5955,6 +5976,16 @@
       ;button(type "submit"): Add card
     ==
   ::
+  ++  version-fields
+    |=  key=entity-key
+    ^-  (list manx)
+    =/  ver  (~(get by versions.control) key)
+    ?~  ver  ~
+    :~
+      ;input(type "hidden", name "incarnation", value (scow %ud incarnation.u.ver));
+      ;input(type "hidden", name "content-revision", value (scow %ud content-revision.u.ver));
+    ==
+  ::
   ++  delete-stack-form
     |=  name=@tas
     ^-  manx
@@ -5962,6 +5993,7 @@
       =method     "post"
       =action     "/apps/seer/actions/delete-stack"
       =hx-post    "/apps/seer/actions/delete-stack"
+      ;*  (version-fields [%stack our %root name])
       ;input(type "hidden", name "stack", value (tas-tape name));
       ;button.danger(type "submit"): Delete stack
     ==
@@ -6581,6 +6613,7 @@
         =action   "/apps/seer/actions/ask-card"
         =hx-post  "/apps/seer/actions/ask-card"
         =hx-swap  "outerHTML"
+        ;*  (version-fields [%card owner stack-name item-name])
         ;input(type "hidden", name "owner", value (scow %p owner));
         ;input(type "hidden", name "stack", value (tas-tape stack-name));
         ;input(type "hidden", name "item", value (tas-tape item-name));
@@ -6884,6 +6917,7 @@
         =method     "post"
         =action     "/apps/seer/actions/delete-item"
         =hx-post    "/apps/seer/actions/delete-item"
+        ;*  (version-fields [%card owner stack-name item-name])
         ;input(type "hidden", name "stack", value (tas-tape stack-name));
         ;input(type "hidden", name "item", value (tas-tape item-name));
         ;button.danger(type "submit"): Delete

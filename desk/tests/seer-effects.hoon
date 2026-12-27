@@ -586,11 +586,11 @@
   =.  draft  draft(stack %s1, card %c2, title 'New', front 'question', back 'answer')
   =/  ops  (proposal-operations:effects draft)
   =.  draft  draft(preconditions (capture-preconditions:effects ~zod initial-versions ops))
-  =/  admitted  (proposal-preview:effects ~zod fixed-now initial-stacks initial-versions draft)
+  =/  admitted  (proposal-preview:effects ~zod fixed-now initial-stacks initial-versions draft *evidence-state *learning-state)
   =/  replacement  (~(put by initial-versions) stack-key [9 1 1 %.y])
-  =/  stale  (proposal-preview:effects ~zod fixed-now initial-stacks replacement draft)
+  =/  stale  (proposal-preview:effects ~zod fixed-now initial-stacks replacement draft *evidence-state *learning-state)
   =.  draft  draft(preconditions (capture-preconditions:effects ~zod ~ ops))
-  =/  absent  (proposal-preview:effects ~zod fixed-now ~ ~ draft)
+  =/  absent  (proposal-preview:effects ~zod fixed-now ~ ~ draft *evidence-state *learning-state)
   ;:  weld
     (expect-eq !>(%ok) !>(status.admitted))
     (expect-eq !>(%stale-precondition) !>(reason.stale))
@@ -598,6 +598,38 @@
     (expect-eq !>(%missing-stack) !>(reason.absent))
     (expect-eq !>(*(map @tas stack)) !>(candidate.absent))
     (expect-eq !>(~) !>(diffs.absent))
+  ==
+::
+++  test-proposal-digest-binds-evidence
+  ^-  tang
+  =/  draft  *proposal
+  =.  draft  draft(stack %s1, card %c2, title 'New', front 'question', back 'answer', packet `0x1, artifact `0x2)
+  =/  ops  (proposal-operations:effects draft)
+  =.  draft  draft(preconditions (capture-preconditions:effects ~zod initial-versions ops))
+  =/  packet  *context-packet
+  =.  id.packet  0x1
+  =/  artifact  *learning-artifact
+  =.  id.artifact  0x2
+  =/  digest
+    |=  [d=proposal p=context-packet a=learning-artifact]
+    ^-  @ux
+    =/  evidence  *evidence-state
+    =/  learning  *learning-state
+    =.  packets.evidence  (~(put by packets.evidence) id.p p)
+    =.  artifacts.learning  (~(put by artifacts.learning) id.a a)
+    digest:(proposal-preview:effects ~zod fixed-now initial-stacks initial-versions d evidence learning)
+  =/  original  (digest draft packet artifact)
+  =/  changed
+    |=  d=proposal
+    (expect-eq !>(%.n) !>(=(original (digest d packet artifact))))
+  ;:  weld
+    (changed draft(packet `0x3))
+    (changed draft(artifact `0x4))
+    (changed draft(citations ~[[0x5 0 1 'a']]))
+    (changed draft(rationale 'new reason'))
+    (changed draft(source 'new source'))
+    (expect-eq !>(%.n) !>(=(original (digest draft packet(blocked `%purged) artifact))))
+    (expect-eq !>(%.n) !>(=(original (digest draft packet artifact(text 'changed')))))
   ==
 ::
 ++  test-json-action-ships

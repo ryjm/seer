@@ -907,6 +907,19 @@ test("polls protect active controls and unfocused drafts but not nested actions"
     !!document.querySelector("#review-count")]`), ["Saved", true]);
 });
 
+function versionedForm(action, revision, incarnation = "card", item = "card") {
+  return `<form action="/apps/seer/actions/${action}">
+    <input type="hidden" name="stack" value="notes">
+    ${action === "delete-stack" ? "" : `<input type="hidden" name="item" value="${item}">`}
+    <input type="hidden" name="incarnation" value="i-${incarnation}">
+    <input type="hidden" name="content-revision" value="r-${revision}">
+    ${action === "ask-card" ? '<input type="hidden" name="owner" value="~zod"><textarea></textarea>' : ""}
+  </form>`;
+}
+
+const formVersions = browser => browser.run(`Array.from(document.querySelectorAll('[name="incarnation"]'),
+  field => [field.value, new FormData(field.form).get("content-revision")])`);
+
 test("question polls keep a reveal only for the same card and revision", async (t) => {
   const exe = chromium();
   if (!exe) { t.skip("no Chromium found"); return; }
@@ -923,7 +936,7 @@ test("question polls keep a reveal only for the same card and revision", async (
       waiting ? "Pending" : "Answered", waiting);
     return review(next).replaceAll(CARD, card).replace(">front<", `>front ${next}<`)
       .replace(">back<", `>back ${next}<`).replace("</article>",
-        `</article><div class="assistant">${history}<textarea></textarea></div>`);
+        `</article><div class="assistant">${history}${versionedForm("ask-card", next)}</div>`);
   };
   await browser.open(server.origin + REVIEW);
   await browser.flip();
@@ -936,6 +949,7 @@ test("question polls keep a reveal only for the same card and revision", async (
   assert.deepEqual(await browser.run(`[".review-prompt", ".review-answer", ".poll-region"]
     .map(s => document.querySelector(s).textContent)`), ["front 0v2", "back 0v2", "Answered"]);
   assert.equal(await browser.run(`document.querySelector("textarea").value`), "follow-up");
+  assert.deepEqual(await formVersions(browser), [["i-card", "r-0v2"]]);
   assert.equal(await browser.shown(), reveal(next));
   assert.equal(await browser.revealed(), false);
   await browser.press("3");
@@ -961,22 +975,35 @@ test("a completed question updates the inspector without replacing its drafts", 
   const server = await ship(null);
   t.after(server.close);
   const browser = await tab(t, exe);
-  let waiting = true;
+  let value = "old";
+  let incarnation = "old";
   server.render = () => {
-    const value = waiting ? "old" : "new";
-    return `<details class="item" open><summary class="item-summary">
+    return `${versionedForm("delete-stack", "stack-" + value, "stack-" + incarnation)}
+      <details class="item">${versionedForm("delete-item", "other-" + value, "other", "other")}</details>
+      <details class="item" open><summary class="item-summary">
       <span class="item-copy">${value} title</span></summary>
       <div class="card-content">${value} front and back</div>
-      ${pollRegion("questions-0x1234", STACK, value, waiting)}<textarea></textarea></details>`;
+      ${versionedForm("delete-item", value, incarnation)}
+      ${pollRegion("questions-0x1234", STACK, value, value !== "replacement")}
+      ${versionedForm("ask-card", value, incarnation)}</details>`;
   };
   await browser.open(server.origin + STACK);
   await browser.run(`document.querySelector("textarea").focus()`);
   await browser.send("Input.insertText", { text: "draft" });
-  waiting = false;
+  value = "new";
   await browser.swap();
   assert.deepEqual(await browser.run(`[document.querySelector(".item-copy").textContent,
     document.querySelector(".card-content").textContent, document.activeElement.value]`),
     ["new title", "new front and back", "draft"]);
+  const edited = [
+    ["i-stack-old", "r-stack-new"], ["i-other", "r-other-old"], ["i-old", "r-new"], ["i-old", "r-new"],
+  ];
+  assert.deepEqual(await formVersions(browser), edited);
+  incarnation = "replacement";
+  value = "replacement";
+  await browser.swap();
+  assert.equal(await browser.run(`document.querySelector(".item-copy").textContent`), "replacement title");
+  assert.deepEqual(await formVersions(browser), edited);
 });
 
 test("review polls leave keyboard help open and resume swaps after close", async (t) => {
