@@ -143,6 +143,34 @@
     (expect-eq !>(`'no completion') !>(text.truncated))
   ==
 ::
+++  test-provider-usage
+  ^-  tang
+  =/  check
+    |=  [fields=(list [@t json]) expected=(unit @ud)]
+    ^-  tang
+    =/  done  (json-object ~[['type' s+'response.completed'] ['response' (json-object fields)]])
+    =/  stream  (sse ~[(message-item ~['Hello']) done])
+    =/  reply
+      %-  en:json:html
+      %-  json-object
+      :*  ['type' s+'message']
+          ['content' a+~[(json-object ~[['type' s+'text'] ['text' s+'Hello']])]]
+          ['stop_reason' s+'end_turn']
+          fields
+      ==
+    ;:  weld
+      (expect-eq !>(expected) !>(usage:(responses-result:net (sse-events:net stream))))
+      (expect-eq !>(expected) !>(usage:(messages-result:net reply)))
+    ==
+  ;:  weld
+    (check ~[['usage' (json-object ~[['input_tokens' n+'0'] ['output_tokens' n+'0']])]] `0)
+    (check ~[['usage' (json-object ~[['total_tokens' n+'0'] ['input_tokens' n+'3']])]] `0)
+    (check ~[['usage' (json-object ~[['output_tokens' n+'4']])]] `4)
+    (check ~[['usage' (json-object ~[['input_tokens' s+'0']])]] ~)
+    (check ~[['usage' (json-object ~)]] ~)
+    (check ~ ~)
+  ==
+::
 ++  test-tool-calls-beside-answers
   ^-  tang
   =/  answer  '{"answer":"yes","citations":[]}'
@@ -248,6 +276,15 @@
     (expect-eq !>('x<3 and y<=4') !>((html-text:net 'x<3 and y<=4')))
     (expect-eq !>('\0a1 < 2 & 4 > 3\0a') !>((html-text:net '<p>1 < 2 &amp; 4 > 3</p>')))
     (expect-eq !>('trailing <') !>((html-text:net 'trailing <')))
+  ==
+::
+++  test-html-numeric-references
+  ^-  tang
+  ;:  weld
+    (expect-eq !>('A�B�C') !>((html-text:net 'A&#55296;B&#xDFFF;C')))
+    (expect-eq !>('��') !>((html-text:net '&#xd83d;&#XDE00;')))
+    (expect-eq !>('��') !>((html-text:net '&#0;&#x110000;')))
+    (expect-eq !>('\ed\9f\bf\ee\80\80') !>((html-text:net '&#xD7FF;&#xE000;')))
   ==
 ::
 ++  test-html-text

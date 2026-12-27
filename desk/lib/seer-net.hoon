@@ -279,6 +279,15 @@
   ?:  =('[DONE]' text)  ~
   (decode text)
 ::
+++  token-usage
+  |=  message=json
+  ^-  (unit @ud)
+  =/  usage  (get message 'usage')
+  ?~  usage  ~
+  =/  total  (get-number u.usage 'total_tokens')
+  ?^  total  total
+  (clap (get-number u.usage 'input_tokens') (get-number u.usage 'output_tokens') add)
+::
 ::  +responses-result: openai responses api over sse. text is the
 ::  concatenation of completed message items; a completed response
 ::  event is required for success.
@@ -317,17 +326,10 @@
     $(events t.events)
   ?:  =('response.completed' kind)
     =/  response  (fall (get event 'response') ~)
-    =/  usage  (fall (get response 'usage') ~)
-    =/  total=(unit @ud)
-      =/  direct  (get-number usage 'total_tokens')
-      ?^  direct  direct
-      =/  input  (fall (get-number usage 'input_tokens') 0)
-      =/  output  (fall (get-number usage 'output_tokens') 0)
-      ?:(&(=(0 input) =(0 output)) ~ `(add input output))
     =/  tool
       %+  lien  (get-array response 'output')
       |=(item=json (is-call (string-or item 'type' '')))
-    $(events t.events, out out(completed %.y, usage total, tool-call |(tool-call.out tool)))
+    $(events t.events, out out(completed %.y, usage (token-usage response), tool-call |(tool-call.out tool)))
   ?:  ?|(=('response.failed' kind) =('response.incomplete' kind) =('error' kind))
     =/  response  (fall (get event 'response') ~)
     =/  err  (fall (get response 'error') (fall (get event 'error') ~))
@@ -357,13 +359,10 @@
     %+  lien  content
     |=  part=json
     ?=(?(%'tool_use' %'server_tool_use' %'mcp_tool_use') (string-or part 'type' ''))
-  =/  usage  (fall (get u.jon 'usage') ~)
-  =/  input  (fall (get-number usage 'input_tokens') 0)
-  =/  output  (fall (get-number usage 'output_tokens') 0)
   =/  stop  (string-or u.jon 'stop_reason' '')
   %=  out
     text       ?~(texts ~ `(rap 3 texts))
-    usage      ?:(&(=(0 input) =(0 output)) ~ `(add input output))
+    usage      (token-usage u.jon)
     completed  ?&(=('message' kind) ?|(=('end_turn' stop) =('stop_sequence' stop)))
     tool-call  tool
     refusal    =('refusal' stop)
@@ -541,7 +540,11 @@
         (rush (crip t.t.name) hex)
       (rush (crip t.name) dem)
     ?~  code  [(weld "&" (weld name ";")) rest]
-    ?:  |(=(0 u.code) (gth u.code 0x10.ffff))  [" " rest]
+    ?:  ?|  =(0 u.code)
+            &((gte u.code 0xd800) (lte u.code 0xdfff))
+            (gth u.code 0x10.ffff)
+        ==
+      ["�" rest]
     [(trip (tuft u.code)) rest]
   [(weld "&" (weld name ";")) rest]
 ::
