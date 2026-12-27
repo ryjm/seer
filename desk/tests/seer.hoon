@@ -3451,6 +3451,62 @@
     (expect-eq !>(1) !>((lent (requests cards.started))))
   ==
 ::
+++  test-account-change-settles-only-queued-work
+  ^-  tang
+  =/  core  core:connected-question
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain more' ~ 65.536 32.768])
+  =.  core  (do core [%request-change %plan %library profile 'Rename' %.y])
+  =/  waiting  (peek-ai core)
+  =/  check
+    |=  clear=?
+    ^-  tang
+    =^  removed  core  ?:(clear (run core [%clear-account %codex]) [~ core])
+    =^  imported  core  (run core [%import-account %codex %api-key 'replacement' '' 'b' ~ ''])
+    =/  running  (~(got by questions:(peek-ai core)) %q1)
+    =^  released  core  (arvo core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Answer' 1 1)))
+    =/  after  (peek-ai core)
+    =/  question  (~(got by questions.after) %q2)
+    =/  change  (~(got by changes.after) %plan)
+    =/  retried  (run core [%retry-change %plan])
+    ;:  weld
+      (expect-eq !>(~) !>((cancels (weld removed imported))))
+      (expect-eq !>(%working) !>(status.running))
+      (expect-eq !>(%answered) !>(status:(~(got by questions.after) %q1)))
+      (expect-eq !>(~) !>((wire-headed (weld imported released) %seer-request)))
+      (expect-eq !>([%failed 'account-changed' 0]) !>([status response attempt]:question))
+      (expect-eq !>([%failed 'account-changed' 0]) !>([status response attempt]:change))
+      (expect-eq !>(%failed) !>(execution:(need (peek-work core %question %root %q2))))
+      (expect-eq !>(%failed) !>(execution:(need (peek-work core %change %root %plan))))
+      (expect-eq !>(%.y) !>(?=(^ (request-on -.retried (request-wire %change %plan 1)))))
+    ==
+  ;:  weld
+    (expect-eq !>(%pending) !>(status:(~(got by questions.waiting) %q2)))
+    (expect-eq !>(%pending) !>(status:(~(got by changes.waiting) %plan)))
+    (check %.n)
+    (check %.y)
+  ==
+::
+++  test-first-import-and-renewal-release-queued-work
+  ^-  tang
+  =/  core  (connect (do ag [%new-stack %s1 'Stack' ~]) %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%clear-account %codex])
+  =/  plan=action  [%request-change %plan %library profile 'Rename' %.y]
+  =/  signed-out  (do core plan)
+  =/  first  (run signed-out [%import-account %codex %api-key 'new' '' '' ~ ''])
+  =.  core  (do core [%import-account %codex %oauth 'old' 'refresh' 'acct-1' `(add fixed-now ~m3) ''])
+  =.  core  (do core plan)
+  =/  rotated  (arvo core /seer-renew/codex/1 (finished 200 ~ codex-token-body))
+  =/  wire  (request-wire %change %plan 1)
+  ;:  weld
+    (expect-eq !>(%pending) !>(status:(~(got by changes:(peek-ai signed-out)) %plan)))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.first wire))))
+    (expect-eq !>(%pending) !>(status:(~(got by changes:(peek-ai core)) %plan)))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.rotated wire))))
+    (expect-eq !>(%working) !>(status:(~(got by changes:(peek-ai +.rotated)) %plan)))
+  ==
+::
 ++  test-catalog-belongs-to-sign-in
   ^-  tang
   =/  core  ag
@@ -4538,6 +4594,47 @@
     (expect-eq !>([%failed 'expired']) !>([status message]:expired))
   ==
 ::
+++  test-account-change-fences-login-exchange
+  ^-  tang
+  =/  core  (connect ag %claude)
+  =.  core  (do core [%request-login %other %codex])
+  =/  other  (~(got by (peek-logins core)) %other)
+  =/  start=action  [%request-login %login-claude %claude]
+  =/  keys  (pkce:oa eny:bol)
+  =/  submit=action  [%submit-login-code %login-claude (rap 3 'code-1#' state.keys ~)]
+  =/  challenge  (do core start)
+  =/  working  (do challenge submit)
+  =/  wire  (login-wire %login-claude %exchange 1)
+  =/  grant  (finished 200 ~ claude-token-body)
+  =/  clear=action  [%clear-account %claude]
+  =/  replace=action  [%import-account %claude %api-key 'replacement' '' 'b' ~ '']
+  =/  cleared  (run working clear)
+  =/  replaced  (run working replace)
+  =/  late  +:(arvo +.cleared wire grant)
+  =/  overwritten  +:(arvo +.replaced wire grant)
+  =/  normal  +:(arvo working wire grant)
+  =/  restarted  (do (do +.cleared start) submit)
+  =.  restarted  +:(arvo restarted wire grant)
+  =/  fresh  +:(arvo restarted (login-wire %login-claude %exchange 2) grant)
+  =/  login  |=(c=agent:gall (~(got by (peek-logins c)) %login-claude))
+  =/  result
+    |=  c=agent:gall
+    [status:(login c) account:(~(got by (peek-accounts c)) %claude)]
+  ;:  weld
+    (expect-eq !>(~[wire]) !>((cancels -.cleared)))
+    (expect-eq !>(~[wire]) !>((cancels -.replaced)))
+    (expect-eq !>([%failed 'account-changed' ~]) !>([status message inflight]:(login late)))
+    (expect-eq !>(%failed) !>(execution:(need (peek-work late %login %root %login-claude))))
+    (expect-eq !>(%.n) !>((~(has by (peek-accounts late)) %claude)))
+    (expect-eq !>([%failed 'b']) !>((result overwritten)))
+    (expect-eq !>(%failed) !>(status:(login (do challenge clear))))
+    (expect-eq !>(other) !>((~(got by (peek-logins overwritten)) %other)))
+    (expect-eq !>([%done 'user-1']) !>((result normal)))
+    (expect-eq !>((login normal)) !>((login (do normal clear))))
+    (expect-eq !>(%working) !>(status:(login restarted)))
+    (expect-eq !>([%done 'user-1']) !>((result fresh)))
+  ==
+::
 ++  test-late-login-completion
   ^-  tang
   =/  core  (do ag [%request-login %login-claude %claude])
@@ -4661,6 +4758,89 @@
     (expect-eq !>(1) !>(attempt.fresh))
     (expect-eq !>(%.y) !>(?=(^ (request-on fresh-cards (request-wire %question %q3 1)))))
   ==
+::
+++  test-purge-preserves-change-outcomes
+  ^-  tang
+  =/  core  (connect (do ag [%new-stack %s1 'Stack' ~]) %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%request-change %plan %library profile 'Rename the stack' %.n])
+  =.  core  (do core [%add-context-source %note [%change %plan] %note 'Note' '' 'New name'])
+  =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =/  note  (~(got by contexts:(peek-ai core)) %note)
+  =/  purge=action  [%purge-evidence (silt ~[(need snapshot.note)])]
+  =.  core  (do core [%start-change %plan])
+  =/  wire  (request-wire %change %plan 1)
+  =/  failed  +:(arvo core wire (finished 503 ~ 'down'))
+  =/  normal  (run failed [%retry-change %plan])
+  =/  op  (json-object ~[['kind' s+'rename-stack'] ['stack_id' s+'s1'] ['title' s+'New name'] ['original_title' s+'Stack']])
+  =/  text  (en:json:html (json-object ~[['summary' s+'Rename'] ['operations' a+~[op]] ['citations' a+~]]))
+  =/  body  (sse-body ~[(codex-message text) (codex-completed 10 5)])
+  =/  ready  +:(arvo core wire (finished 200 ~ body))
+  =/  plan  (~(got by changes:(peek-ai ready)) %plan)
+  =/  applied  (do ready [%apply-change %plan (need plan.plan)])
+  =/  rejected  (do ready [%reject-change %plan])
+  =/  check
+    |=  [c=agent:gall expected=change-status]
+    ^-  tang
+    =^  moves  c  (run c purge)
+    =/  row  (~(got by changes:(peek-ai c)) %plan)
+    =/  job  (need (peek-work c %change %root %plan))
+    =/  cmd  (command-for c [%retry-change %plan])
+    =^  retry  c  (on-poke:c %seer-action !>(cmd))
+    =/  receipt  (peek-receipt c cmd)
+    ;:  weld
+      (expect-eq !>([expected 'evidence-purged' '' '' ~ '']) !>([status response prompt summary operations artifact]:row))
+      (expect-eq !>(row) !>((~(got by changes:(peek-ai c)) %plan)))
+      (expect-eq !>('blocked') !>((json-text receipt 'status')))
+      (expect-eq !>('evidence-purged') !>((json-text receipt 'reason')))
+      (expect-eq !>(~) !>((cancels moves)))
+      (expect-eq !>(~) !>((requests retry)))
+      (expect-eq !>(%.n) !>(retryable.job))
+      ?.  =(%applied expected)  ~
+      (expect-eq !>([%succeeded %committed]) !>([execution effect]:job))
+    ==
+  ;:  weld
+    (expect-eq !>('New name') !>((stack-title (need (peek-stack applied %s1)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.normal (request-wire %change %plan 2)))))
+    (check applied %applied)
+    (check ready %ready)
+    (check rejected %rejected)
+    (check failed %failed)
+  ==
+::
+++  test-purge-preserves-question-outcomes
+  ^-  tang
+  =/  core  (do ag [%new-stack %s1 'Stack' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %c1 'Card' *perm-config 'front' 'back'])
+  =.  core  (connect core %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%add-context-source %note [%stack ~zod %s1 ~] %note 'Note' '' 'Evidence'])
+  =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =/  note  (~(got by contexts:(peek-ai core)) %note)
+  =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~[[%note 0 ~ %.y %.y]] 65.536 32.768])
+  =/  wire  (request-wire %question %q1 1)
+  =/  answered  +:(arvo core wire (finished 200 ~ (codex-answer 'Answer' 1 1)))
+  =/  failed  +:(arvo core wire (finished 503 ~ 'down'))
+  =/  check
+    |=  [c=agent:gall expected=question-status]
+    ^-  tang
+    =^  moves  c  (run c [%purge-evidence (silt ~[(need snapshot.note)])])
+    =/  row  (~(got by questions:(peek-ai c)) %q1)
+    =/  job  (need (peek-work c %question %root %q1))
+    =/  cmd  (command-for c [%retry-card-question %q1])
+    =^  retry  c  (on-poke:c %seer-action !>(cmd))
+    =/  receipt  (peek-receipt c cmd)
+    ;:  weld
+      (expect-eq !>([expected 'evidence-purged' '' '' '' '']) !>([status response prompt title front back]:row))
+      (expect-eq !>(row) !>((~(got by questions:(peek-ai c)) %q1)))
+      (expect-eq !>('blocked') !>((json-text receipt 'status')))
+      (expect-eq !>('evidence-purged') !>((json-text receipt 'reason')))
+      (expect-eq !>(~) !>((cancels moves)))
+      (expect-eq !>(~) !>((requests retry)))
+      (expect-eq !>(%.n) !>(retryable.job))
+      (expect-eq !>(?:(=(%answered expected) %succeeded %failed)) !>(execution.job))
+    ==
+  (weld (check answered %answered) (check failed %failed))
 ::
 ++  test-purge-cancels-dependent-requests
   ^-  tang

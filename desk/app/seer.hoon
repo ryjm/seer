@@ -3007,7 +3007,7 @@
       stack-entity-limit
     256
   ?:  ?&  (gth (lent keys) limit)
-          !?=(?(%archive-orphan-contexts %collect-retained %purge-evidence %retire-operation-epoch) -.semantic)
+          !?=(?(%archive-orphan-contexts %collect-retained %purge-evidence %import-account %clear-account %retire-operation-epoch) -.semantic)
       ==
     =.  state  original
     (retain-receipt receipt(status %budget-exhausted, reason %affected-limit) ~)
@@ -4051,6 +4051,7 @@
     =/  maybe-question  (~(get by questions.state) id.act)
     ?~  maybe-question  [~ state]
     =/  question  u.maybe-question
+    ?:  =('evidence-purged' response.question)  (fail-action %blocked %evidence-purged)
     ?.  =(%failed status.question)  [~ state]
     =/  packet  (question-packet question)
     ?~  packet  (block-question question %packet-unavailable)
@@ -4239,6 +4240,7 @@
     =/  maybe-request  (~(get by changes.state) id.act)
     ?~  maybe-request  [~ state]
     =/  request  u.maybe-request
+    ?:  =('evidence-purged' response.request)  (fail-action %blocked %evidence-purged)
     ?.  =(%failed status.request)  [~ state]
     =.  status.request      %pending
     =.  summary.request     ''
@@ -4274,6 +4276,9 @@
           ?=(?(%pending %working %challenge) status.req)
       ==
     ?:  active  [~ state]
+    ::  settings reuses the login id. keep a cancelled exchange's wire
+    ::  distinct if the next sign-in starts before its reply arrives.
+    =/  old  (~(get by logins.state) id.act)
     =.  logins.state
       %-  malt
       %+  skip  ~(tap by logins.state)
@@ -4284,6 +4289,7 @@
         id          id.act
         provider    provider.act
         status      %pending
+        attempt     ?~(old 0 ?:(=('account-changed' message.u.old) attempt.u.old 0))
         created-at  now.bol
         updated-at  now.bol
       ==
@@ -4415,7 +4421,7 @@
       result-front  ''
       result-back   ''
       citations     (turn citations.question |=(cite=evidence-citation cite(quote '')))
-      status        %failed
+      status        ?:(=(%answered status.question) %answered %failed)
       updated-at    now.bol
     ==
   =.  changes.state
@@ -4429,7 +4435,7 @@
       artifact    ''
       response    'evidence-purged'
       citations   (turn citations.request |=(cite=evidence-citation cite(quote '')))
-      status      %failed
+      status      ?:(?=(?(%applied %ready %rejected) status.request) status.request %failed)
       updated-at  now.bol
     ==
   =.  captures.state
@@ -4481,8 +4487,10 @@
   =/  job  (~(get by jobs.operating.before) key)
   ?~  job  $(keys t.keys)
   =/  running  =(%running execution.u.job)
-  =?  state  ?&(!=(%context kind.key) ?|(running =(%unknown effect.u.job)))
-    (mark-unknown key %evidence-purged)
+  =/  current  (~(get by jobs.operating.state) key)
+  =?  state  ?&(!=(%context kind.key) ?=(^ current) =(%failed execution.u.current))
+    =/  effect  ?:(?|(running =(%unknown effect.u.job)) %unknown effect.u.current)
+    (put-work key u.current(effect effect, retryable %.n, stop-reason `%evidence-purged))
   ?.  running  $(keys t.keys)
   $(keys t.keys, moves [(cancel-card:net (request-wire key attempt.u.job)) moves])
 ::
@@ -4545,8 +4553,17 @@
       $(drafts r.drafts)
     =.  keep-packets  $(rows l.rows)
     $(rows r.rows)
+  =/  keep-artifacts=(set @ux)
+    =/  from-provenance=(list @ux)
+      (murn ~(val by provenance.state) |=(origin=provenance:seer-types artifact.origin))
+    =/  from-captures=(list @ux)
+      %-  zing
+      %+  turn  ~(val by captures.state)
+      |=  session=capture
+      (murn ~(val by proposals.session) |=(draft=proposal artifact.draft))
+    (silt (weld from-provenance from-captures))
   =/  kept
-    (collect-unused:memory now.bol (sub now.bol ~d30) keep-packets keep-snapshots evidence.state learning.state)
+    (collect-unused:memory now.bol (sub now.bol ~d30) keep-packets keep-snapshots keep-artifacts evidence.state learning.state)
   [~ state(evidence evidence.kept, learning store.kept)]
 ::
 ++  operation-result
@@ -5810,8 +5827,8 @@
     (system-command [%replace-assistant-models provider 'catalog' profiles])
   ==
 ::
-::  Both requests belong to the account being replaced. Invalidate
-::  its discovery before +flush starts the new account's catalog.
+::  queued work belongs to the old account. running requests already
+::  left with its credentials and can finish normally.
 ::
 ++  cancel-account-requests
   |=  [provider=ai-provider slot=(unit provider-account)]
@@ -5820,6 +5837,28 @@
     ?~  slot  ~
     ?~  active.renewal.u.slot  ~
     ~[(cancel-card:net /seer-renew/(scot %tas provider)/(scot %ud serial.u.active.renewal.u.slot))]
+  =?  questions.state  ?=(^ slot)
+    %-  ~(run by questions.state)
+    |=  q=card-question
+    ?.  ?&(=(%pending status.q) =(provider provider.profile.q))  q
+    q(status %failed, response 'account-changed', updated-at now.bol)
+  =?  changes.state  ?=(^ slot)
+    %-  ~(run by changes.state)
+    |=  c=change-request
+    ?.  ?&(=(%pending status.c) =(provider provider.profile.c))  c
+    c(status %failed, response 'account-changed', updated-at now.bol)
+  ::  the exchange imports its own grant before finishing the login.
+  =^  cancels  state
+    ?:  ?|(?=(~ slot) system-authorized)  [cancels state]
+    =/  rows  ~(val by logins.state)
+    |-  ^-  (quip card _state)
+    ?~  rows  [cancels state]
+    =/  req  i.rows
+    ?.  ?&(=(provider provider.req) ?=(?(%pending %working %challenge) status.req))
+      $(rows t.rows)
+    =/  next  (reset-login req %failed 'account-changed')
+    =.  logins.state  (~(put by logins.state) id.req next)
+    $(rows t.rows, cancels (weld (login-cancel-cards req) cancels))
   =/  active  (~(get by catalog-active.state) provider)
   ?~  active  [cancels state]
   =.  catalog-active.state  (~(del by catalog-active.state) provider)
