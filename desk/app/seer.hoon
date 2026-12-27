@@ -740,6 +740,11 @@
   |=  =item
   item(learn (learn [.2.5 0 0]), last-review ~)
 ::
+++  item-names-match
+  |=  rows=items
+  ^-  ?
+  (levy ~(tap by rows) |=([id=@tas row=item] =(id name.row)))
+::
 ++  shared-stack
   |=  =stack
   stack(items (~(run by items.stack) shared-item), review-items ~)
@@ -972,22 +977,29 @@
       =/  old  ?~(local ~ (~(get by items.u.local) id))
       ?~  old  (shared-item item)
       item(learn learn.u.old, last-review last-review.u.old)
-    ::  An absent slot matters too: a scheduled card must stay out of
-    ::  the queue even if the other stack has it due.
-    =/  reviews=items
+    ::  keep the chosen queue membership, but take each slot's owner,
+    ::  text and schedule from the merged local cards. drop orphan slots.
+    ::
+    =/  selected=items
+      ?~  local  review-items.stack
       ?:  take-learning
-        ?~  local  review-items.stack
         (~(uni by (~(dif by review-items.u.local) items.stack)) review-items.stack)
-      =/  fresh  ?~(local review-items.stack (~(dif by review-items.stack) items.u.local))
-      =/  due=items  (~(run by fresh) shared-item)
+      (~(uni by (~(dif by review-items.stack) items.u.local)) review-items.u.local)
+    =/  reviews=items
+      %-  ~(rep by selected)
+      |=  [[id=@tas *] due=items]
+      =/  row  (~(get by copied) id)
+      ?^  row  (~(put by due) id u.row)
+      ::  a publisher's stray slot cannot queue a local-only card
+      ::
       ?~  local  due
-      ::  Keep local queue membership, not the pre-copy card text.
-      =/  queued=items
-        %-  ~(urn by review-items.u.local)
-        |=  [id=@tas =item]
-        ?.  ?|(redacted =(our.bol author.content.item))  item
-        (fall (~(get by copied) id) item)
-      (~(uni by due) queued)
+      =/  slot  (~(get by review-items.u.local) id)
+      ?~  slot  due
+      ?.  =([our.bol id] [author.content.u.slot name.u.slot])  due
+      =/  old  (~(get by items.u.local) id)
+      ?~  old  due
+      ?.  =([our.bol id] [author.content.u.old name.u.old])  due
+      (~(put by due) id u.old)
     %~  add-stack  stack-emit
     %=  stack
       items         copied
@@ -1968,21 +1980,19 @@
   ?:  present:(~(got by versions.operating.state) key)  $(keys t.keys)
   $(keys t.keys, pending (~(del by pending) [owner.key scope.key id.key]))
 ::
-::  +answer-refusal: why a conditional answer may not grade .rev: it is
-::  not the review head now, the head's revision is not the one the
-::  answer cites, or grading it would change another card: write over
-::  one, or take one out of the review queue (+misaddressed-grade). ~
-::  when none of these holds, or when the answer cites no revision.
+::  all grades must address the intended card and slot. only a
+::  conditional answer must also match the head and its revision.
 ::
 ++  answer-refusal
   |=  rev=review
   ^-  (unit @tas)
+  =/  refusal  (misaddressed-grade our.bol rev (context-stack who.rev stack.rev))
   =/  fence  answer-fence
-  ?~  fence  ~
+  ?~  fence  refusal
   =/  reviews  all-reviews
   ?.  ?&(?=(^ reviews) =(rev i.reviews))  `%review-head-moved
   ?.  =(u.fence (review-revision rev))  `%review-card-changed
-  (misaddressed-grade our.bol rev (context-stack who.rev stack.rev))
+  refusal
 ::
 ++  respond-payload
   |=  [eyre-id=@ta payload=simple-payload:http]
@@ -2038,8 +2048,16 @@
   =/  stale=(map @tas ?(%stale %gone))
     ?.  ?=(?(%stack %stack-browse) -.page)  ~
     clay-source-stale
+  =/  watched=(set @tas)
+    ?.  ?=(%inbox -.page)  ~
+    %-  ~(rep by sup.bol)
+    |=  [[* who=ship feed=path] names=(set @tas)]
+    ?.  ?=([%stack @ ~] feed)  names
+    ?.  (~(has by stacks.state) i.t.feed)  names
+    (~(put in names) i.t.feed)
   %:  render:index
     our.bol
+    watched
     stacks.state
     stack-subs.state
     captures.state
@@ -3163,6 +3181,7 @@
     ?.  =(our.bol src.bol)
       [~ state]
     ?:  (~(has by stacks) name.act)  (fail-action %conflict %stack-id-in-use)
+    ?.  (item-names-match items.act)  (fail-action %invalid %card-name-mismatch)
     ::
     =/  conf=stack-info
       :*  our.bol
@@ -3259,6 +3278,7 @@
     ?.  =(our.bol who.act)  (fail-action %unauthorized %wrong-owner)
     =/  stack  (~(got by stacks) stak.act)
     =/  item=item  (~(got by items.stack) name.act)
+    ?.  =(name.act name.item)  (fail-action %conflict %card-name-mismatch)
     =/  next  (edit-item:effects src.bol now.bol item title.act front.act back.act)
     =<  abet
     %.  next
@@ -3267,17 +3287,19 @@
     ?.  =(our.bol who.act)  (fail-action %unauthorized %wrong-owner)
     =/  stack  (~(got by stacks) stak.act)
     =/  =item  (~(got by items.stack) item.act)
+    ?.  =(item.act name.item)  (fail-action %conflict %card-name-mismatch)
     =<  abet
     %.  item
     %~  add-review-item  stack-emit  stack
       %copy-stack
     =/  their-stack  (~(get by stack-subs) [owner.act stak.act])
     ?~  their-stack  (fail-action %blocked %missing-stack)
+    ?.  (item-names-match items.u.their-stack)  (fail-action %invalid %card-name-mismatch)
     =<  abet
     =.  ..emit  (~(copy-stack stack-emit u.their-stack) keep-learned.act)
     ~(update-review stack-emit stak)
       %answered-item
-    ::  a refused conditional answer changes nothing, so check first
+    ::  a refused answer changes nothing, so check first
     ::
     =/  refusal  (answer-refusal [owner.act stak.act item.act])
     ?^  refusal  (fail-action %conflict u.refusal)
@@ -3997,6 +4019,8 @@
     ?.  =(%failed status.question)  [~ state]
     =/  packet  (question-packet question)
     ?~  packet  (block-question question %packet-unavailable)
+    =/  error  (question-subject-error question u.packet versions.operating.state)
+    ?^  error  (block-question question u.error)
     =/  old  (~(get by jobs.operating.state) [%question our.bol %root id.act])
     =/  next-attempt  ?~(old 1 +(attempt.u.old))
     %:  prepare-question
@@ -6057,6 +6081,8 @@
   ::  A replacement snapshot or delta must match the subscription
   ::  before it can update the cache or reach the local feed.
   ?.  ?&(?=(%.y -.info.stack) =(who owner.p.info.stack) =(name name.stack))
+    [~ state]
+  ?.  ?&((item-names-match items.stack) (item-names-match review-items.stack))
     [~ state]
   =<  abet
   ~(add-stack-subs stack-emit stack)

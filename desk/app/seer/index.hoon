@@ -105,6 +105,7 @@
   ==
 ++  render
   |=  $:  our=@p
+          watched=(set @tas)
           stacks=(map @tas stack)
           subscriptions=(map [@p @tas] stack)
           captures=(map @tas capture)
@@ -312,9 +313,8 @@
     =/  shared=?
       %+  lien  diffs.preview
       |=  diff=plan-diff
-      =/  affected  (lookup-stack our stack.operation.diff)
-      ?~  affected  %.n
-      ?=(^ subscribers.u.affected)
+      ?.  (~(has by stacks) stack.operation.diff)  %.n
+      ?&(!=(%queue-card kind.operation.diff) (~(has in watched) stack.operation.diff))
     ;section.effect-preview
       ;+  ?:  =(%ok status.preview)  ;span.hidden;
           ;p.proposal-conflict: {(trip (problem-description:seer reason.preview))}
@@ -524,8 +524,13 @@
   ++  observation-panel
     |=  key=entity-key
     ^-  manx
+    =/  current  (~(get by versions.control) key)
+    ?~  current  ;span.hidden;
+    ?.  present.u.current  ;span.hidden;
     =/  observations
-      (fall (~(get by observations.learning) key) *(list learner-observation))
+      %+  skim  (fall (~(get by observations.learning) key) *(list learner-observation))
+      |=  observation=learner-observation
+      =(incarnation.u.current incarnation.version.subject.observation)
     ?~  observations  ;span.hidden;
     ;details.reveal
       ;summary: Review history
@@ -786,6 +791,7 @@
       %question
         =/  question  (~(get by questions) id.key)
         ?~  question  ;span.hidden;
+        ?.  (current-question u.question)  ;span.hidden;
         ;a.quiet-link(href (stack-url owner.u.question stack.u.question)): Open related card
       %context
         =/  source  (~(get by contexts) id.key)
@@ -5755,6 +5761,7 @@
       %+  reel  ~(tap by questions)
       |=  [row=[@tas job=card-question] acc=(jar @tas [@tas card-question])]
       ?.  ?&(=(owner owner.job.row) =(name stack.job.row))  acc
+      ?.  (current-question job.row)  acc
       (~(add ja acc) card.job.row row)
     ;div.item-list
       ;+  ?.  =(owner our)  ;span.hidden;
@@ -6827,6 +6834,16 @@
       ==
     "{(role-name role.profile)} · {(trip label.profile)} · {provider-name}"
   ::
+  ::  without the retained subject a reused name cannot prove identity
+  ::
+  ++  current-question
+    |=  job=card-question
+    ^-  ?
+    ?~  packet.job  %.n
+    =/  packet  (~(get by packets.evidence) u.packet.job)
+    ?~  packet  %.n
+    ?=(~ (question-subject-error:seer job u.packet versions.control))
+  ::
   ++  card-questions
     |=  [owner=@p stack-name=@tas item-name=@tas]
     ^-  (list [@tas card-question])
@@ -6835,6 +6852,7 @@
     ?&  =(owner owner.job)
         =(stack-name stack.job)
         =(item-name card.job)
+        (current-question job)
     ==
   ::
   ++  questions-waiting
