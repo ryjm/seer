@@ -86,6 +86,7 @@
   |=  $:  our=@p
           now=@da
           watched=(set @tas)
+          disconnected=(set [@p @tas])
           stacks=(map @tas stack)
           subscriptions=(map [@p @tas] stack)
           captures=(map @tas capture)
@@ -5427,7 +5428,19 @@
           ;div.piles
             ;*  %+  turn  rows
                 |=  [[owner=@p name=@tas] =stack]
-                (stack-card owner name stack)
+                =/  row  (stack-card owner name stack)
+                ?.  (~(has in disconnected) [owner name])  row
+                ;div
+                  ;+  row
+                  ;form.inline
+                    =method   "post"
+                    =action   "/apps/seer/actions/import"
+                    =hx-post  "/apps/seer/actions/import"
+                    ;input(type "hidden", name "ship", value (scow %p owner));
+                    ;input(type "hidden", name "stack", value (trip name));
+                    ;button.secondary(type "submit"): Reconnect
+                  ==
+                ==
           ==
     ==
   ::
@@ -5454,7 +5467,7 @@
     $(bytes t.bytes, hash (end [3 8] (mul (mix hash i.bytes) 1.099.511.628.211)))
   ::
   ++  stack-facts
-    |=  [count=@ud due=@ud owner=@p]
+    |=  [count=@ud due=@ud owner=@p name=@tas]
     ^-  manx
     ;div.stack-facts
       ;span: {(card-count count)}
@@ -5462,6 +5475,8 @@
           ;span.due: {(scow %ud due)} due
       ;+  ?:  =(owner our)  ;span.hidden;
           ;span: from {(scow %p owner)}
+      ;+  ?.  (~(has in disconnected) [owner name])  ;span.hidden;
+          ;span: Disconnected
     ==
   ::
   ++  stack-card
@@ -5473,7 +5488,7 @@
       ;a.stack-link(href (stack-url owner name), data-key-item "stack|{(scow %p owner)}|{(trip name)}")
         ;div.stack-name
           ;h2(dir "auto"): {(stack-title stack)}
-          ;+  (stack-facts count due owner)
+          ;+  (stack-facts count due owner name)
         ==
         ;+  ?:  =(count 0)  ;span.hidden;
             ;progress(max (a-co:co count), value (a-co:co (sub count (min count due))), aria-label "Cards not due");
@@ -5507,7 +5522,7 @@
       ;div.stack-head
         ;div.page-copy
           ;h1: {(stack-title selected)}
-          ;+  (stack-facts item-count due owner)
+          ;+  (stack-facts item-count due owner name)
         ==
         ;div.stack-tools
           ;+  (stack-actions owner name has-cards)
