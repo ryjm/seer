@@ -1278,7 +1278,7 @@
       [[~ [%apps %seer %actions %reject-proposal ~]] ~]
     =/  capture-id   (slug-reference (form-got fields 'capture'))
     =/  proposal-id  (slug-reference (form-got fields 'proposal'))
-    %:  apply-web-action
+    %:  apply-web-action(form-fence (~(get by fields) 'proposal-artifact'))
       eyre-id
       [%reject-proposal capture-id proposal-id (optional-form-text fields 'reason')]
       [%inbox ~]
@@ -2971,7 +2971,9 @@
     ?:  ?=(?(%new-stack %import-file %copy-stack %delete-stack %review-stack) -.payload.cmd)
       stack-entity-limit
     256
+  ::  followed snapshots have no size limit. keep all removal fences on leave.
   ?:  ?&  (gth (lent keys) limit)
+          !?&(?=(%delete-stack -.payload.cmd) !=(our.bol who.payload.cmd))
           !?=(?(%archive-orphan-contexts %collect-retained %purge-evidence %import-account %clear-account %retire-operation-epoch) -.payload.cmd)
       ==
     =.  state  original
@@ -3612,6 +3614,10 @@
     =/  session  u.maybe-session
     ?:  !(~(has by proposals.session) proposal.act)  [~ state]
     =/  draft  (~(got by proposals.session) proposal.act)
+    ?:  ?&  ?=(^ form-fence)
+            !=(u.form-fence ?~(artifact.draft '' (scot %ux u.artifact.draft)))
+        ==
+      (fail-action %conflict %stale-form)
     ?~  artifact.draft  (fail-action %blocked %artifact-unavailable)
     =/  decision  (decide-artifact:memory our.bol now.bol u.artifact.draft %rejected reason.act learning.state)
     ?^  error.decision  (fail-action %blocked u.error.decision)
@@ -5810,9 +5816,11 @@
   ?~  payload
     =^  cards  state  (fail-remote-manifest who)
     [[leave cards] state]
+  ::  rev 1 is a complete result. only a truncated result carries its count.
+  =/  total  (lent entries.u.payload)
   =.  remote-manifests.state
     %+  ~(put by remote-manifests.state)  who
-    [1 now.bol (scag 500 entries.u.payload)]
+    [?:((gth total 500) total 1) now.bol (scag 500 entries.u.payload)]
   [~[leave] state]
 ::
 ++  remote-manifest-timeout

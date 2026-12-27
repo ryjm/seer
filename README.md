@@ -328,10 +328,11 @@ command returns its original outcome; another payload under that key conflicts.
 Use `seer/get-operation-result` after response loss. `outcome-unknown` and
 `retry_authorized: false` never authorize another provider invocation.
 
-Creating, importing, copying, deleting, unfollowing, or queuing a whole
-stack can change up to 1,025 entities in one command: the stack and
-1,024 cards. A larger change fails with `affected-limit` and has no
-library effect. The 256-entity limit on plans is unchanged.
+Creating, importing, copying, deleting, or queuing a whole stack can
+change up to 1,025 entities in one command (the stack and 1,024 cards).
+A larger change fails with `affected-limit` and has no library effect.
+You can unfollow a followed stack of any size. The 256-entity limit on
+plans is unchanged.
 
 At 4,096 receipts, the current epoch stops admitting new commands except
 history clearing. Looking up an unrecorded ID in that epoch returns
