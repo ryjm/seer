@@ -2103,6 +2103,28 @@
   =^  third  core  (step core %good 3 ~d6)
   :(weld easy first second reset third -:(step core %again 0 ~s5))
 ::
+::  The fourth Good multiplies six days by 2.5. Vary the bowl entropy
+::  deterministically: the resulting dates must spread around day 15.
+::
+++  test-sm2-fuzz-spans-both-sides-of-the-interval
+  ^-  tang
+  =/  core  (do ag [%new-stack %s1 'Stack' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %c1 'Card' *perm-config 'front' 'back'])
+  =/  good=action  [%answered-item ~zod %s1 %c1 %good]
+  =.  core  (do (do (do core good) good) good)
+  =/  intervals
+    %+  turn  (gulf 1 32)
+    |=  seed=@ud
+    ^-  @dr
+    =/  done  (do ~(. core %*(. bol eny (shax seed))) good)
+    interval.learn:(~(got by items:(need (peek-stack done %s1))) %c1)
+  ;:  weld
+    %+  expect-eq  !>(%.y)
+    !>((levy intervals |=(d=@dr &((gte d (add ~d13 ~h12)) (lte d (add ~d16 ~h12))))))
+    (expect-eq !>(%.y) !>((lien intervals |=(d=@dr (lth d ~d14)))))
+    (expect-eq !>(%.y) !>((lien intervals |=(d=@dr (gth d ~d16)))))
+  ==
+::
 ::  from box two on, sm-2 moves ease by the grade and keeps it within
 ::  [1.3, 5.0]: easy at 4.95 stops at 5.0, again at 1.4 and hard at
 ::  1.35 stop at 1.3; below box two the grade leaves ease alone

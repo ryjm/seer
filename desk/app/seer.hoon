@@ -6331,11 +6331,10 @@
 ++  interval-fuzz
   |=  [interval=@dr next-ease=@rs]
   ^-  @dr
-  =/  random  ~(. og eny.bol)
-  =/  interval-rs  (time-to-rs interval)
-  =/  r=@rs  (add:rs `@rs`.0.9 (rad:random .1.1))
-  =/  fuzzed  (mul:rs (mul:rs next-ease interval-rs) r)
-  (rs-to-time fuzzed)
+  =/  base  (rs-to-time (mul:rs next-ease (time-to-rs interval)))
+  ::  +rad draws an integer. Sample 90% through 110% in millionths.
+  =/  ppm  (add 900.000 (~(rad og eny.bol) 200.001))
+  (div (mul base ppm) 1.000.000)
 ::
 ++  import-from-file
   =<
