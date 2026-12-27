@@ -462,7 +462,6 @@
       =/  origin  (~(get by provenance.data.view) [scope.key id.key])
       =?  origin  !=(our owner.key)  ~
       =/  title  title.content.itm
-      ?.  ?|(!detail (text-fits ~[title front.content.itm back.content.itm]))  ~
       =/  base
         %-  pairs:enjs:format
         :~  ['card_id' s+id.key]
@@ -475,14 +474,17 @@
             ['has_provenance' b+?=(^ origin)]
         ==
       ?.  detail  `base
+      =/  front  (clean-body:effects front.content.itm)
+      =/  back  (clean-body:effects back.content.itm)
+      ?.  (text-fits ~[title front back])  ~
       ?.  ?~(origin %.y (text-fits ~[source.u.origin rationale.u.origin created-by.u.origin]))  ~
       ?.  ?~(origin %.y (lte (lent (scag 33 citations.u.origin)) 32))  ~
       ?.  ?~(origin %.y (text-fits (turn citations.u.origin |=(cite=evidence-citation quote.cite))))  ~
       :-  ~
       %+  merge-json  base
       %-  pairs:enjs:format
-      :~  ['front' s+(clean-body:effects front.content.itm)]
-          ['back' s+(clean-body:effects back.content.itm)]
+      :~  ['front' s+front]
+          ['back' s+back]
           ['ease' s+(scot %rs ease.learn.itm)]
           ['interval' s+(scot %dr interval.learn.itm)]
           ['last_review' (maybe-date-json:mcp last-review.itm)]
@@ -539,15 +541,17 @@
         %question
       =/  job  (~(got by questions.data.view) id.key)
       ?.  (text-fits ~[id.profile.job])  ~
-      ?.  ?|(!detail (text-fits ~[id.profile.job selector.profile.job model.profile.job label.profile.job title.job front.job back.job prompt.job response.job result-title.job result-front.job result-back.job]))  ~
+      =/  front  ?:(detail (clean-body:effects front.job) '')
+      =/  back   ?:(detail (clean-body:effects back.job) '')
+      ?.  ?|(!detail (text-fits ~[id.profile.job selector.profile.job model.profile.job label.profile.job title.job front back prompt.job response.job result-title.job result-front.job result-back.job]))  ~
       ?.  ?|(!detail (lte (lent (scag 33 citations.job)) 32))  ~
       ?.  ?|(!detail (text-fits (turn citations.job |=(cite=evidence-citation quote.cite))))  ~
       =/  value
         %+  question-json:mcp  id.key
           %=  job
             title         ?:(detail title.job (short-label title.job))
-            front         ?:(detail front.job '')
-            back          ?:(detail back.job '')
+            front         front
+            back          back
             prompt        ?:(detail prompt.job '')
             response      ?:(detail response.job '')
             result-title  ?:(detail result-title.job '')

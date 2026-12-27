@@ -4912,6 +4912,37 @@
     (expect-eq !>(~) !>(mismatches))
   ==
 ::
+++  test-detail-budget-excludes-card-headers
+  ^-  tang
+  =/  title  (rep 3 (reap 4.096 'a'))
+  =/  core  (do ag [%new-stack %s1 'Stack' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %c1 title *perm-config 'front' 'back'])
+  =.  core  (connect core %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  query  %*(. read-query projection %detail, limit 1, max-bytes 8.192)
+  =/  check
+    |=  [page=json collection=@t]
+    ^-  tang
+    =/  cards
+      %+  turn  (json-rows page collection)
+      |=  row=json
+      [(json-text row 'title') (json-text row 'front') (json-text row 'back')]
+    ;:  weld
+      (expect-eq !>(~[[title 'front' 'back']]) !>(cards))
+      (expect-eq !>(~) !>((json-rows page 'omissions')))
+      (expect-eq !>(%.y) !>((lte (met 3 (en:json:html page)) max-bytes.query)))
+    ==
+  =/  question  query(kind %question, id `%q1)
+  =/  limited  (peek-read core question(max-bytes 5.000))
+  ;:  weld
+    (check (peek-read core query(kind %card, stack `%s1, id `%c1)) 'cards')
+    (check (peek-read core question) 'questions')
+    (expect-eq !>(~) !>((json-rows limited 'questions')))
+    (expect-eq !>('row-too-large') !>((json-text (snag 0 (json-rows limited 'omissions')) 'reason')))
+    (expect-eq !>(%.y) !>((lte (met 3 (en:json:html limited)) 5.000)))
+  ==
+::
 ++  test-bounded-detail-and-work-resumption
   ^-  tang
   =/  core  (do ag [%new-stack %s1 'One' ~])

@@ -1,5 +1,5 @@
 /-  mcp, spider, *seer
-/+  io=strandio, seer, ev=seer-evidence, effects=seer-effects
+/+  io=strandio, seer, ev=seer-evidence
 ::
 ::  Named, bounded MCP operations. Gall owns admission, authority and effects;
 ::  transport acknowledgement is never a domain result.
@@ -1249,8 +1249,8 @@
       ['stack_id' s+stack.job]
       ['card_id' s+card.job]
       ['title' s+title.job]
-      ['front' s+(clean-body:effects front.job)]
-      ['back' s+(clean-body:effects back.job)]
+      ['front' s+front.job]
+      ['back' s+back.job]
       ['mode' s+mode.job]
       ['question' s+prompt.job]
       ['packet_ref' ?~(packet.job ~ s+(scot %ux u.packet.job))]
