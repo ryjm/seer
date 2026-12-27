@@ -526,6 +526,7 @@
         [~[(prediction-wait:sc at)] state]
       (expire-predictions:sc (scot %da at))
     =^  overdue  state  settle-overdue:sc
+    =^  reviews  state  requeue-overdue-reviews:sc
     ::  As on a normal wake, the event ends after tracking its changes.
     =.  operating.state  operating.state(changed ~, failure ~)
     =^  cards  state  flush:sc
@@ -541,7 +542,7 @@
       %+  turn  ~(tap in stale)
       |=  [who=ship feed=path]
       (kick-only:io who ~[feed])
-    [:(weld kicks -:on-init expiry overdue cards) this]
+    [:(weld kicks -:on-init expiry overdue reviews cards) this]
   ++  on-leave  on-leave:def
   ++  on-peek
     |=  =path
@@ -665,8 +666,7 @@
   --
 ::  cards: list of outgoing moves
 ::  stak:  the current stack
-::  answer-fence: the head-revision a conditional answer cites; set only
-::    by its route, so every other command runs without it
+::  answer-fence: the head-revision an answer form cites
 ::  htmx-request: whether htmx sent the web request being answered
 ::
 =|  $:  cards=(list card)
@@ -955,18 +955,27 @@
     ?>  ?=(%.y -.info.stack)
     =/  =stack-info  +.info.stack
     =/  local  (~(get by stacks) name.stack)
+    ::  a redacted snapshot has no learning history to replace ours
+    ::
+    =/  redacted
+      ?&  keep-learned
+          ?=(^ local)
+          =(~ review-items.stack)
+          (~(all by items.stack) |=(=item =(item (shared-item item))))
+      ==
+    =/  take-learning  ?&(keep-learned !redacted)
     =/  copied=items
       %-  ~(urn by items.stack)
       |=  [id=@tas =item]
       =.  author.content.item  our.bol
-      ?:  keep-learned  item
+      ?:  take-learning  item
       =/  old  ?~(local ~ (~(get by items.u.local) id))
       ?~  old  (shared-item item)
       item(learn learn.u.old, last-review last-review.u.old)
     ::  An absent slot matters too: a scheduled card must stay out of
     ::  the queue even if the other stack has it due.
     =/  reviews=items
-      ?:  keep-learned
+      ?:  take-learning
         ?~  local  review-items.stack
         (~(uni by (~(dif by review-items.u.local) items.stack)) review-items.stack)
       =/  fresh  ?~(local review-items.stack (~(dif by review-items.stack) items.u.local))
@@ -976,7 +985,7 @@
       =/  queued=items
         %-  ~(urn by review-items.u.local)
         |=  [id=@tas =item]
-        ?.  =(our.bol author.content.item)  item
+        ?.  ?|(redacted =(our.bol author.content.item))  item
         (fall (~(get by copied) id) item)
       (~(uni by due) queued)
     %~  add-stack  stack-emit
@@ -1221,9 +1230,11 @@
     (apply-web-action eyre-id [%start-change (slug-reference (form-got fields 'change-id'))] [%inbox ~] `'Change request queued. The assistant will prepare the changes for your review.')
       [[~ [%apps %seer %actions %prepare-capture ~]] ~]
     =/  id  (slug-reference (form-got fields 'capture'))
+    =/  selections  (form-selections fields [%capture id])
+    ?~  selections  (respond-page eyre-id [%inbox ~] `source-unavailable)
     =/  model  (~(got by models.state) (slav %tas (form-got fields 'model')))
     %:  apply-web-action  eyre-id
-      [%prepare-capture id model (form-selections fields [%capture id]) (need (rush (form-got fields 'max-bytes') dim:ag)) (need (rush (form-got fields 'excerpt-bytes') dim:ag))]
+      [%prepare-capture id model u.selections (need (rush (form-got fields 'max-bytes') dim:ag)) (need (rush (form-got fields 'excerpt-bytes') dim:ag))]
       [%inbox ~]
       `'Sources prepared. Review the exact text before sending it to the assistant.'
     ==
@@ -1329,8 +1340,16 @@
       `'Stack added to the review queue.'
     ==
   ::
+  ::  old pages may omit head-revision. when present, even an empty
+  ::  revision must pass the same check as a conditional answer.
+  ::
       [[~ [%apps %seer %actions %answer ~]] ~]
-    (apply-web-action eyre-id (form-answer fields) [%review ~] ~)
+    %:  apply-web-action(answer-fence (~(get by fields) 'head-revision'))
+      eyre-id
+      (form-answer fields)
+      [%review ~]
+      ~
+    ==
   ::  the review page's grade forms post here. the answer is recorded
   ::  only while the card it names is the review head at the
   ::  head-revision it cites and grading it changes no other card in
@@ -1540,6 +1559,7 @@
     =/  profile=assistant-model  u.maybe-profile
     =/  question-id  (form-id 'q')
     =/  selections  (form-selections fields [%stack owner stack-name `item-name])
+    ?~  selections  (respond-page eyre-id target-page `source-unavailable)
     %:  apply-web-action
       eyre-id
       :*  %ask-card
@@ -1550,7 +1570,7 @@
           mode
           profile
           prompt
-          selections
+          u.selections
           (need (rush (form-got fields 'max-bytes') dim:ag))
           (need (rush (form-got fields 'excerpt-bytes') dim:ag))
       ==
@@ -1773,12 +1793,32 @@
   ?.  (valid-slug stack)  [%inbox ~]
   [%stack u.owner (@tas stack)]
 ::
+++  source-unavailable
+  'A selected source is no longer available. Reload and choose sources again.'
+::
 ++  form-selections
   |=  [fields=(map @t @t) scope=context-scope]
-  ^-  (list evidence-selection)
+  ^-  (unit (list evidence-selection))
+  =/  available
+    |=  source=context-source
+    ?&(active.source (scope-applies:ev scope.source scope))
+  ::  check submitted ids too, since a removed source may be gone entirely
+  ::
+  =/  valid
+    %+  levy  ~(tap by fields)
+    |=  [key=@t value=@t]
+    ?.  ?&  =('1' value)
+            =('context-' (end [3 8] key))
+            !=('context-id' key)
+        ==
+      %.y
+    =/  source  (~(get by contexts.state) (@tas (rsh [3 8] key)))
+    ?&(?=(^ source) (available u.source))
+  ?.  valid  ~
+  :-  ~
   %+  murn  ~(tap by contexts.state)
   |=  [id=@tas source=context-source]
-  ?.  ?&(active.source (scope-applies:ev scope.source scope))  ~
+  ?.  (available source)  ~
   =/  include  =('1' (form-got fields (crip "context-{(trip id)}")))
   `[id 0 ~ include include]
 ::
@@ -5929,6 +5969,32 @@
   ==
 ::
 ++  our-beak  /(scot %p our.bol)/[q.byk.bol]/(scot %da now.bol)
+::  recover missed review wakes on load and publish the final queue once
+::
+++  requeue-overdue-reviews
+  ^-  (quip card _state)
+  =<  abet
+  =/  before  observation-view
+  =/  rows  ~(val by stacks.state)
+  |-
+  ?~  rows  ?~(cards this update-review:stack-emit)
+  =/  stk  i.rows
+  =/  added=items
+    %-  ~(rep by items.stk)
+    |=  [[id=@tas =item] queued=items]
+    ?~  last-review.item  queued
+    ?:  (lth now.bol (add u.last-review.item interval.learn.item))  queued
+    ?:  (~(has by review-items.stk) id)  queued
+    (~(put by queued) id item)
+  ?:  =(~ added)  $(rows t.rows)
+  =/  due  (~(uni by review-items.stk) added)
+  =.  ..emit  (~(save-stack stack-emit stk(review-items due)) %.n)
+  =.  operating.state
+    %-  ~(rep by added)
+    |=  [[id=@tas *] control=_operating.state]
+    (track-agent-state our.bol now.bol [%raise-item our.bol name.stk id] before observation-view control)
+  $(rows t.rows)
+::
 ++  wake
   |=  =wire
   ^-  (quip card _state)

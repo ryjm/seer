@@ -1376,7 +1376,8 @@
 ::
 ++  test-rwkv-predictions-expire-by-time
   ^-  tang
-  =/  core  rwkv-deck
+  ::  keep c1 scheduled past the reload that expires the scores
+  =/  core  (do rwkv-deck [%answered-item ~zod %s1 %c1 %good])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =/  sm2  (peek-queue core)
   =/  scores  (predict (head-of core) ~[[%c2 .~0.99] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]])
@@ -1415,7 +1416,9 @@
 ::
 ++  test-reload-closes-foreign-local-feeds
   ^-  tang
-  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  ::  only prediction expiry should publish on this reload
+  =/  core  (do rwkv-deck [%answered-item ~zod %s1 %c1 %good])
+  =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =.  core  (do core (predict (head-of core) ~[[%c2 .~0.99]]))
   =/  subs=bitt:gall
     %-  my
@@ -2035,6 +2038,46 @@
     (expect-eq !>(`(list review)`~[(card-in %c1)]) !>((peek-queue due)))
   ==
 ::
+++  test-sm2-reload-recovers-missed-wake
+  ^-  tang
+  =/  core  (do navigation [%new-item ~zod ~zod %s1 %c2 'B' *perm-config 'b' 'answer'])
+  =/  queue  (peek-queue core)
+  =^  cards  core  (run core [%answered-item ~zod %s1 %c1 %good])
+  =/  due  at:(snag 0 (review-timers cards))
+  =/  early  (at-time core (sub due ~s1))
+  =/  later  ~(. seer-agent %*(. bol now (add due ~s1)))
+  =^  restored  later  (on-load:later on-save:early)
+  =/  again  later
+  =^  repeated  again  (on-load:again on-save:later)
+  =/  stk  (need (peek-stack later %s1))
+  =/  before  operating:(saved early)
+  =/  after  operating:(saved later)
+  =/  card-key=entity-key  [%card ~zod %s1 %c1]
+  =/  stack-key=entity-key  [%stack ~zod %root %s1]
+  =/  advanced
+    |=  key=entity-key
+    =/  old  (~(got by versions.before) key)
+    =/  new  (~(got by versions.after) key)
+    (gth review-revision.new review-revision.old)
+  =/  summary  (~(got by read-summaries.after) card-key)
+  =/  all  (~(got by read-indexes.after) [%card ~ ~ ~ ~])
+  =/  scoped  (~(got by read-indexes.after) [%card `~zod `%s1 ~ ~])
+  ;:  weld
+    (expect-eq !>(~[(card-in %c2)]) !>((peek-queue early)))
+    (expect-eq !>(%.y) !>((advanced card-key)))
+    (expect-eq !>(%.y) !>((advanced stack-key)))
+    (expect-eq !>(%.y) !>(queued.summary))
+    (expect-eq !>((lent queue)) !>(queued.all))
+    (expect-eq !>((lent queue)) !>(queued.scoped))
+    (expect-eq !>(queue) !>((peek-queue later)))
+    (expect-eq !>(items.stk) !>(review-items.stk))
+    (expect-queue-facts (peek-queue early) restored later)
+    (expect-eq !>(queue) !>((peek-queue again)))
+    (expect-eq !>((saved later)) !>((saved again)))
+    (expect-eq !>([~ ~]) !>((feed-facts repeated)))
+    (expect-eq !>(~) !>((review-timers (weld restored repeated))))
+  ==
+::
 ++  test-sm2-wake-keeps-the-shown-card-first
   ^-  tang
   =/  core  (do ag [%new-stack %s1 'Stack' ~])
@@ -2283,6 +2326,33 @@
     (expect-eq !>(~s0) !>(`@dr`interval.learn.reset-item))
     (expect-eq !>(0) !>(`@`box.learn.reset-item))
     (expect-eq !>(~) !>(last-review.reset-item))
+  ==
+::
+++  test-copy-stack-keeps-local-learning-on-redacted-snapshot
+  ^-  tang
+  =/  wire  /import/~nec/shared
+  =/  core  +:(on-agent:ag wire [%fact (stack-feed-watch stack-feed-peer ~zod)])
+  =/  copy=action  [%copy-stack ~nec %shared %.y]
+  =.  core  (do core copy)
+  =.  core  (do core [%review-stack ~zod %shared])
+  =.  core  (do core [%answered-item ~zod %shared %c1 %good])
+  =/  before  (need (peek-stack core %shared))
+  =/  graded  (~(got by items.before) %c1)
+  =/  peer  (do stack-feed-peer [%edit-item ~nec %shared %c2 'B' *perm-config 'updated' 'back'])
+  =.  peer  (do peer [%answered-item ~nec %shared %c1 %easy])
+  =.  core  +:(on-agent:core wire [%fact (stack-feed-watch peer ~zod)])
+  =/  kept  (need (peek-stack (do core copy) %shared))
+  =/  queued  (~(got by items.kept) %c2)
+  =.  core  +:(on-agent:core wire [%fact (stack-feed-watch peer ~nec)])
+  =/  full  (need (peek-stack (do core copy) %shared))
+  =/  publisher  (~(got by items:(need (peek-stack peer %shared))) %c1)
+  ;:  weld
+    (expect-eq !>(`fixed-now) !>(last-review.graded))
+    (expect-eq !>(graded) !>((~(got by items.kept) %c1)))
+    (expect-eq !>('updated') !>((front-of kept %c2)))
+    (expect-eq !>(~zod) !>(author.content.queued))
+    (expect-eq !>((my ~[[%c2 queued]])) !>(review-items.kept))
+    (expect-eq !>(publisher(author.content ~zod)) !>((~(got by items.full) %c1)))
   ==
 ::
 ::  Copy again from the browser while our graded card is waiting for
@@ -3673,6 +3743,43 @@
     (expect-eq !>(~[%library]) !>((targets 'library')))
     (expect-eq !>(~[%desk]) !>((targets 'desk')))
     (expect-eq !>(~) !>((targets 'other')))
+  ==
+::
+++  test-assistant-form-rejects-unavailable-sources
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =.  core  (do core [%add-context-source %note [%stack ~zod %s1 ~] %note 'Note' '' 'Evidence'])
+  =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =.  core  (do core [%begin-capture %cap 'Capture' 'Goal' 'Source' 'Owner'])
+  =/  post
+    |=  [c=agent:gall route=@t fields=@t]
+    =/  url  (cat 3 '/apps/seer/actions/' route)
+    =/  body
+      %-  crip
+      ;:  weld
+        (trip fields)
+        "&model=codex-test&max-bytes=65536&excerpt-bytes=32768"
+        "&idempotency-epoch="  (trip (peek-epoch c))  "&operation-id=submit"
+      ==
+    (exchange c owner %'POST' url ~ `(as-octs:mimes:html body))
+  =/  ask  'return=review&owner=~zod&stack=s1&item=c1&question=Explain&mode=ask&context-note=1'
+  =/  active  (post core 'ask-card' (cat 3 ask '&context-id=1&context-other=0'))
+  =/  removed  (do core [%remove-context-source %note])
+  =/  stale  (post removed 'ask-card' ask)
+  =/  missing  (post core 'ask-card' (cat 3 ask '&context-gone=1'))
+  =/  outside  (post core 'prepare-capture' 'capture=cap&context-note=1')
+  =/  unavailable
+    |=  res=simple-payload:http
+    ?=(^ (find "A selected source is no longer available" (trip q:(need data.res))))
+  ;:  weld
+    (expect-eq !>(1) !>((lent (requests cards.active))))
+    (expect-eq !>(~) !>(questions:(peek-ai core.stale)))
+    (expect-eq !>(jobs.operating:(saved removed)) !>(jobs.operating:(saved core.stale)))
+    (expect-eq !>(%.y) !>((unavailable res.stale)))
+    (expect-eq !>(~) !>(questions:(peek-ai core.missing)))
+    (expect-eq !>(%.y) !>((unavailable res.missing)))
+    (expect-eq !>(captures:(saved core)) !>(captures:(saved core.outside)))
+    (expect-eq !>(%.y) !>((unavailable res.outside)))
   ==
 ::
 ::  Deliver the same edit after a grade and after changing the title
@@ -6188,8 +6295,8 @@
 ::
 ::  conditional answers: the review page's grade forms post to the
 ::  conditional answer route, which grades only the review head at the
-::  head-revision the form cites; the plain answer route, which old pages
-::  post to, grades the card it names as before
+::  head-revision the form cites. the plain route also accepts old forms
+::  that cite no revision
 ::
 ::  +saved: the agent's state as +on-save keeps it
 ::
@@ -6377,9 +6484,9 @@
   |=  [core=agent:gall op=@t rev=review answer=@t]
   (post-answer core '/apps/seer/actions/answer' op rev answer ~)
 ::  +answer-receipt: the receipt of answer form .op, looked up with the
-::  digest the ship gives grading .rev .grade citing .revision: ~ on the
-::  plain route, and on the conditional route the text it cites, which
-::  is '' when the form leaves it out. another payload's receipt, or the
+::  digest the ship gives grading .rev .grade citing .revision. when the
+::  field is absent this is ~ on the plain route and '' on the
+::  conditional route. another payload's receipt, or the
 ::  same payload citing another revision, cannot pass for it
 ::
 ++  answer-receipt
@@ -7219,7 +7326,29 @@
     (expect-eq !>('c1') !>((json-text (snag 0 rows) 'item')))
   ==
 ::
-::  the plain answer route grades the card it names as before, even off
+++  test-answer-honors-submitted-revision
+  ^-  tang
+  =/  core  +:(show navigation)
+  =/  shown  (head-revision-of core)
+  =.  core  (do core [%edit-item ~zod %s1 %c1 'Port' *perm-config 'changed' 'back'])
+  =/  post
+    |=  revision=@t
+    (post-answer core '/apps/seer/actions/answer' 'grade' (card-in %c1) 'good' `revision)
+  =/  stale  (post shown)
+  =/  blank  (post '')
+  =/  current  (post (head-revision-of core))
+  ;:  weld
+    (expect-eq !>(409) !>((status res.stale)))
+    (expect-eq !>(409) !>((status res.blank)))
+    (expect-eq !>((peek-stack core %s1)) !>((peek-stack core.stale %s1)))
+    (expect-eq !>(review-log:(saved core)) !>(review-log:(saved core.stale)))
+    (expect-eq !>(~) !>((review-timers cards.stale)))
+    (expect-eq !>(200) !>((status res.current)))
+    (expect-eq !>(~) !>((peek-queue core.current)))
+    (expect-eq !>(1) !>((lent (review-timers cards.current))))
+  ==
+::
+::  without a revision the plain route grades the card it names, even off
 ::  the review head. the conditional route refuses a form whose
 ::  head-revision is empty or missing, since neither matches any
 ::  revision, and leaves the head's shown stamp as it was
