@@ -252,9 +252,6 @@
         =/  native  sc
         =.  operator-authorized.native  trusted-operator:native
         (poke-noun:native !<(* vase))
-          %sign-arvo
-        ?>  trusted-operator:sc
-        (poke-sign-arvo:sc !<(sign-arvo vase))
           %seer-action
         =/  envelope  !<(command vase)
         =/  native  sc
@@ -948,11 +945,6 @@
   :~  [%give %fact ~[/seer-primary] %seer-primary-delta !>(del)]
       [%give %fact ~[/seertile] %json !>((make-tile-json reviews))]
   ==
-::
-++  poke-sign-arvo
-  |=  =sign-arvo
-  ^-  (quip card _state)
-  [~ state]
 ::
 ++  poke-handle-http-request
   |=  [eyre-id=@ta =inbound-request:eyre]

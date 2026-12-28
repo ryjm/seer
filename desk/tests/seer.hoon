@@ -3248,12 +3248,11 @@
   =/  reply  (finished 200 ~ (codex-answer 'Because.' 10 5))
   =/  planner  (agent-via core %*(. bol sap /khan))
   =/  denied  (mule |.((on-poke:planner %sign-arvo !>(reply))))
-  =^  cards  core  (on-poke:core %sign-arvo !>(reply))
+  =/  operator  (mule |.((on-poke:core %sign-arvo !>(reply))))
   =/  settled  +:(on-arvo:core (request-wire %question %q1 1) reply)
   ;:  weld
     (expect-eq !>(%.y) !>(?=(%| -.denied)))
-    (expect-eq !>(%working) !>(status:(~(got by questions:(peek-ai core)) %q1)))
-    (expect-eq !>(~) !>((requests cards)))
+    (expect-eq !>(%.y) !>(?=(%| -.operator)))
     (expect-eq !>('Because.') !>(response:(~(got by questions:(peek-ai settled)) %q1)))
   ==
 ::
