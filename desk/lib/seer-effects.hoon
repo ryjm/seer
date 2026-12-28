@@ -439,25 +439,20 @@
   =/  error  (operation-error our op candidate)
   ?^  error  base(status %conflict, reason u.error)
   ::  A stack deletion is one op but can affect arbitrarily many cards.
-  ?:  =(%delete-stack kind.op)
-    =/  parent  (~(got by candidate) stack.op)
-    ?:  (gth (bounded-item-count items.parent 256) 255)
-      base(status %budget-exhausted, reason %affected-limit)
-    =/  next-affected  (operation-affected our op candidate affected)
-    ?:  (gth (lent ~(tap in next-affected)) 256)
-      base(status %budget-exhausted, reason %affected-limit)
-    =/  diff=plan-diff
-      [op (operation-text op candidate) ~ (review-effect op candidate)]
-    =.  diffs  (deletion-diffs op parent [diff diffs])
-    $(ops t.ops, candidate (apply-operation our now candidate op), affected next-affected)
-  =/  next-affected  (operation-affected our op candidate affected)
-  ?:  (gth (lent ~(tap in next-affected)) 256)
+  =/  deleted=(unit stack)
+    ?:(=(%delete-stack kind.op) `(~(got by candidate) stack.op) ~)
+  ?:  ?&(?=(^ deleted) (gth (bounded-item-count items.u.deleted 256) 255))
+    base(status %budget-exhausted, reason %affected-limit)
+  =.  affected  (operation-affected our op candidate affected)
+  ?:  (gth (lent ~(tap in affected)) 256)
     base(status %budget-exhausted, reason %affected-limit)
   =/  before  (operation-text op candidate)
   =/  effect  (review-effect op candidate)
   =.  candidate  (apply-operation our now candidate op)
   =/  diff=plan-diff  [op before (operation-text op candidate) effect]
-  $(ops t.ops, affected next-affected, diffs [diff diffs])
+  =.  diffs  [diff diffs]
+  =.  diffs  ?~(deleted diffs (deletion-diffs op u.deleted diffs))
+  $(ops t.ops)
 ::
 ++  proposal-operations
   |=  draft=proposal
