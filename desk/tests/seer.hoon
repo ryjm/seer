@@ -2664,7 +2664,11 @@
   =/  cmd  (make-command fixed-now 'op' act)
   ;:  weld
     (expect-eq !>(seer-schema-version) !>(schema.cmd))
-    (expect-eq !>(`@ux`(shax (jam act))) !>(digest.cmd))
+    ::  sha-256 of the jammed action, computed outside Hoon: a change to
+    ::  the action's noun or to the hash moves it
+    %+  expect-eq
+      !>(`@ux`0xb57e.474a.3460.359a.43d6.1b99.f9bd.e671.9483.47e6.56e7.d9be.059b.dfb7.8d14.6746)
+    !>(digest.cmd)
     (expect-eq !>(`@ux`(shax (jam [fixed-now 'op' act]))) !>(submission.cmd))
     (expect-eq !>(`@ux`(shax (jam act))) !>((payload-digest ~ act)))
     %+  expect-eq  !>(`@ux`(shax (jam [%conditional-answer 'rev' answer])))

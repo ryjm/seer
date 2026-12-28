@@ -180,7 +180,8 @@
     (expect-eq !>([0 1 `%budget-omitted]) !>([start end reason]:entry))
     (expect-eq !>([%s 'a']) !>((field row 'text')))
     (expect-eq !>([%n '1']) !>((field row 'included_bytes')))
-    (expect-eq !>((omitted-json:ev 6 0 1)) !>((field row 'omitted_ranges')))
+    %+  expect-eq  !>([%a [%o (my ~[['start' n+'1'] ['end' n+'6']])] ~])
+    !>((field row 'omitted_ranges'))
     (expect-eq !>([2 2 `%budget-omitted]) !>([start end reason]:skipped))
   ==
 ::
@@ -203,8 +204,10 @@
     (expect-eq !>([%s 'budget-exhausted']) !>((field limited 'status')))
     (expect-eq !>([%s 'a']) !>((field limited 'text')))
     (expect-eq !>([%n '1']) !>((field limited 'included_bytes')))
-    (expect-eq !>((range-json:ev 0 1)) !>((field limited 'included_range')))
-    (expect-eq !>((omitted-json:ev 4.098 0 1)) !>((field limited 'omitted_ranges')))
+    %+  expect-eq  !>([%o (my ~[['start' n+'0'] ['end' n+'1']])])
+    !>((field limited 'included_range'))
+    %+  expect-eq  !>([%a [%o (my ~[['start' n+'1'] ['end' n+'4098']])] ~])
+    !>((field limited 'omitted_ranges'))
   ==
 ::
 ++  test-citation-byte-length
