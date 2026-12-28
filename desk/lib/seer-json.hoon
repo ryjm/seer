@@ -84,15 +84,9 @@
         edit-stack+edit-stack
         edit-item+edit-item
     ::
-        schedule-item+schedule-item
         raise-item+raise-item
         answered-item+answered-item
         review-stack+review-stack
-    ::
-        subscribe+subscribe
-        unsubscribe+unsubscribe
-    ::
-        read+read
         update-review+optional-map
     ==
   ::
@@ -116,13 +110,6 @@
         perm+perm-config
         front+so
         back+so
-    ==
-  ::
-  ++  schedule-item
-    %-  ot
-    :~  stak+so
-        item+so
-        scheduled+di
     ==
   ::
   ++  raise-item
@@ -200,25 +187,6 @@
     %-  (set whom:clay)
     %-  ~(run in (sy x))
     |=(w=@ [& w])
-  ::
-  ++  subscribe
-    %-  ot
-    :~  who+(su fed:ag)
-        stak+so
-    ==
-  ::
-  ++  unsubscribe
-    %-  ot
-    :~  who+(su fed:ag)
-        stak+so
-    ==
-  ::
-  ++  read
-    %-  ot
-    :~  who+(su fed:ag)
-        stak+so
-        item+so
-    ==
   ::
   --
 ::
