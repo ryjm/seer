@@ -3223,10 +3223,6 @@
                  min-width: 2rem;
                  padding: 0;
                }
-               .icon-button:focus-visible {
-                 outline: 2px solid var(--danger);
-                 outline-offset: 1px;
-               }
                .context-members {
                  border-top: 1px dashed var(--line);
                  margin-top: .5rem;
@@ -3638,10 +3634,6 @@
                  .stack-link:hover, .item-summary:hover, .activity-row > summary:hover,
                  .context-summary:hover, .context-add > summary:hover {
                    background: var(--surface-2);
-                 }
-                 .icon-button:hover {
-                   border-color: var(--danger);
-                   color: var(--danger);
                  }
                  .context-members-summary:hover {
                    color: var(--ink);
