@@ -510,6 +510,12 @@
   ?.  available.u.found  ~
   (~(get by blobs.store) blob.u.found)
 ::
+::  The job, Behn wake and Toil conversation ID must agree on the deadline.
+++  request-deadline
+  |=  [now=@da kind=entity-kind]
+  ^-  @da
+  (add now ?:(=(%context kind) ~s20 ~m3))
+::
 ++  work-key
   |=  [our=@p act=action]
   ^-  (unit entity-key)
@@ -940,25 +946,17 @@
     =/  model-version=(unit entity-version)
       ?~  profile.inputs  ~
       (~(get by versions.control) [%model owner %root id.u.profile.inputs])
-    =/  provider=(unit generation-provider)
-      ?^  profile.inputs  `provider.u.profile.inputs
-      ?.  =(%login kind.key)  ~
-      =/  login  (~(get by logins.after) id.key)
-      ?~(login ~ `provider.u.login)
-    ::  A sign-in waits for a person to finish the provider's device flow;
-    ::  Codex device codes stay valid for fifteen minutes. A web fetch is
-    ::  bounded tightly. Every other kind of work is a single provider
-    ::  invocation.
-    =/  window=@dr
-      ?:  =(%login kind.key)  ~m15
-      ?:  =(%context kind.key)  ~s20
-      ~m3
+    =/  [provider=(unit generation-provider) deadline=(unit @da)]
+      ?:  =(%login kind.key)
+        =/  login  (~(got by logins.after) id.key)
+        [`provider.login deadline.login]
+      [?~(profile.inputs ~ `provider.u.profile.inputs) `(request-deadline now kind.key)]
     ::  Direct generation sends its POST on claim. Toil first subscribes
     ::  to the conversation and sends its prompt on the initial fact.
     =/  issued  ?&(?=(^ profile.inputs) !=(`%toil provider))
     %=  job
       attempt                attempt
-      deadline               `(add now window)
+      deadline               deadline
       checkpoint             ?:(issued %provider-started ?~(packet %none %context-frozen))
       provider               provider
       model-id               ?~(profile.inputs %none id.u.profile.inputs)

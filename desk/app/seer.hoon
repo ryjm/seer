@@ -3611,10 +3611,7 @@
     =/  source  u.maybe-source
     ?.  ?&(active.source =(%working status.source) =(attempt.act attempt.source))
       (fail-action %blocked %attempt-fenced)
-    ?.  ?&  !=(0 (met 3 content.act))
-            (lte (met 3 content.act) 131.072)
-            (lte (met 3 label.act) 240)
-        ==
+    ?:  (gth (met 3 label.act) 240)
       =.  contexts.state
         (~(put by contexts.state) id.act source(status %failed, error 'source-too-large', updated-at now.bol))
       (fail-action %blocked %source-too-large)
@@ -3739,8 +3736,6 @@
             =(attempt.act attempt.question)
         ==
       (fail-action %blocked %attempt-fenced)
-    ?.  (lte (met 3 response.act) 65.536)
-      (block-question question %output-budget-exhausted)
     =/  error  (question-result-error question citations.act)
     ?^  error  (block-question question u.error)
     =/  retained
@@ -3759,18 +3754,6 @@
             =(our.bol owner.question)
         ==
       (fail-action %blocked %attempt-fenced)
-    ?.  ?&  !=(0 (met 3 title.act))
-            !=(0 (met 3 front.act))
-            !=(0 (met 3 back.act))
-            !=(0 (met 3 response.act))
-        ==
-      (block-question question %invalid-provider-output)
-    ?.  ?&  (lte (met 3 title.act) 512)
-            (lte (met 3 front.act) 32.768)
-            (lte (met 3 back.act) 32.768)
-            (lte (met 3 response.act) 32.768)
-        ==
-      (block-question question %output-budget-exhausted)
     =/  error  (question-result-error question citations.act)
     ?^  error  (block-question question u.error)
     =.  citations.question  citations.act
@@ -3880,10 +3863,7 @@
     =/  request  u.maybe-request
     ?.  ?&(=(%working status.request) =(attempt.act attempt.request))
       (fail-action %blocked %attempt-fenced)
-    ?.  ?&  !=('' summary.act)
-            (bounded-text:ev summary.act 32.768)
-            (bounded-text:ev artifact.act 65.536)
-        ==
+    ?.  ?&((utf8-valid:ev summary.act) (utf8-valid:ev artifact.act))
       (fail-action %invalid %invalid-change-output)
     ?~  packet.request  (fail-action %blocked %packet-unavailable)
     =/  packet  (~(get by packets.evidence.state) u.packet.request)
@@ -3894,8 +3874,6 @@
       ?:  =(%desk target.request)  `~
       (observed-plan-fences operations.act scope-preconditions.request)
     ?~  observed  (fail-action %conflict %unobserved-plan-target)
-    ?:  ?&(=(%desk target.request) ?|(?=(^ operations.act) =('' artifact.act)))
-      (fail-action %invalid %desk-brief-required)
     =/  preview=(unit plan-preview)
       ?:  =(%desk target.request)  ~
       `(validate-plan:effects our.bol now.bol stacks.state versions.operating.state operations.act u.observed)
@@ -4306,12 +4284,6 @@
     consumed-output-bytes  (add bytes (citation-bytes:memory citations))
   ==
 ::
-++  work-window
-  |=  kind=entity-kind
-  ^-  @dr
-  ?:  =(%context kind)  ~s20
-  ~m3
-::
 ++  response-cap
   |=  kind=entity-kind
   ^-  @ud
@@ -4671,23 +4643,16 @@
       (~(put by changes.state) id request(status %failed, attempt attempt, response reason, updated-at now.bol))
     (fail-action %blocked reason)
   =^  ignored  state  (freeze-change-packet id attempt)
+  =/  current  (~(got by changes.state) id)
   =/  failure  failure.operating.state
   ?^  failure
-    =/  current  (~(got by changes.state) id)
     =.  changes.state
       (~(put by changes.state) id current(status %failed, response reason.u.failure, updated-at now.bol))
     [~ state]
-  =/  current  (~(got by changes.state) id)
-  =/  packet
-    ?~  packet.current  ~
-    (~(get by packets.evidence.state) u.packet.current)
-  ?~  packet
-    =.  changes.state
-      (~(put by changes.state) id current(status %failed, response 'packet-unavailable', updated-at now.bol))
-    (fail-action %blocked %packet-unavailable)
+  =/  packet  (~(got by packets.evidence.state) (need packet.current))
   =/  key=entity-key  [%change our.bol %root id]
-  ?:  ?=(%toil provider)  (toil-request key attempt u.packet)
-  (provider-request-cards key attempt provider (need account) model.profile.request u.packet)
+  ?:  ?=(%toil provider)  (toil-request key attempt packet)
+  (provider-request-cards key attempt provider (need account) model.profile.request packet)
 ::
 ::  Each attempt owns one local conversation. The deadline distinguishes
 ::  a re-created work ID even when its first attempt reuses a packet.
@@ -4704,7 +4669,7 @@
 ++  toil-request
   |=  [key=entity-key attempt=@ud packet=context-packet]
   ^-  (quip card _state)
-  =/  deadline  (add now.bol (work-window kind.key))
+  =/  deadline  (request-deadline now.bol kind.key)
   =/  cid  (toil-id key attempt `id.packet deadline)
   :_  state
   :~  [%pass (toil-wire key cid) %agent [our.bol %toil] %watch /turns/[cid]]
@@ -4731,10 +4696,7 @@
   =/  fail
     |=  reason=@tas
     ^-  (quip card _state)
-    =^  moves  state
-      ?:  =(%question kind)
-        (system-command [%fail-card-question id attempt.job reason])
-      (system-command [%fail-change id attempt.job reason])
+    =^  moves  state  (fail-provider key attempt.job reason)
     =?  state  =(%outcome-unknown reason)  (mark-unknown key reason)
     ?:  ?=(?(%kick %watch-ack) -.sign)  [moves state]
     [[leave moves] state]
@@ -4798,7 +4760,7 @@
   =/  req  (request:net %'POST' (generation-url:oa provider account) headers `body)
   :_  state
   :~  (iris-card:net (request-wire key attempt) req)
-      (wait-card:net (deadline-wire key attempt) (add now.bol (work-window kind.key)))
+      (wait-card:net (deadline-wire key attempt) (request-deadline now.bol kind.key))
   ==
 ::
 ++  fetch-request
@@ -4831,7 +4793,7 @@
   =/  key=entity-key  [%context our.bol %root id]
   :_  state
   :~  (iris-card:net (request-wire key attempt) (fetch-request locator.source))
-      (wait-card:net (deadline-wire key attempt) (add now.bol (work-window %context)))
+      (wait-card:net (deadline-wire key attempt) (request-deadline now.bol %context))
   ==
 ::
 ++  dispatch-login
@@ -4870,15 +4832,62 @@
     ~[(wait-card:net (deadline-wire key attempt) deadline)]
   ==
 ::
-::  responses for provider work and fetches
+++  active-generation
+  |=  [kind=?(%question %change) id=@tas attempt=@ud]
+  ^-  (unit $%([%question question=card-question] [%change request=change-request]))
+  ?:  =(%question kind)
+    =/  found  (~(get by questions.state) id)
+    ?~  found  ~
+    ?.  ?&(=(%working status.u.found) =(attempt attempt.u.found))  ~
+    `[%question u.found]
+  =/  found  (~(get by changes.state) id)
+  ?~  found  ~
+  ?.  ?&(=(%working status.u.found) =(attempt attempt.u.found))  ~
+  `[%change u.found]
+::
+++  fail-provider
+  |=  [key=entity-key attempt=@ud reason=@tas]
+  ^-  (quip card _state)
+  %-  system-command
+  ?+  kind.key  !!
+    %question  [%fail-card-question id.key attempt reason]
+    %change    [%fail-change id.key attempt reason]
+  ==
 ::
 ++  take-response
   |=  [kind=@tas id=@tas attempt=@ud res=client-response:iris]
   ^-  (quip card _state)
-  ?+  kind  [~ state]
-    %question  (take-question id attempt res)
-    %change    (take-change id attempt res)
-    %context   (take-fetch id attempt res)
+  ?:  =(%context kind)  (take-fetch id attempt res)
+  ?.  ?=(?(%question %change) kind)  [~ state]
+  =/  active  (active-generation kind id attempt)
+  ?~  active  [~ state]
+  =/  provider
+    ?-  -.u.active
+      %question  provider.profile.question.u.active
+      %change    provider.profile.request.u.active
+    ==
+  ?:  ?=(%toil provider)  [~ state]
+  =/  key=entity-key  [kind our.bol %root id]
+  ?-    -.res
+      %progress
+    ?.  (gth bytes-read.res (response-cap kind))  [~ state]
+    =^  moves  state  (fail-provider key attempt %output-limit)
+    [[(cancel-card:net (request-wire key attempt)) moves] state]
+      %cancel
+    (fail-provider key attempt %unreachable)
+      %finished
+    ?:  (provider-deadline-due key)  (expire-provider key attempt)
+    =/  status  status-code.response-header.res
+    =/  whole  (whole-body (response-cap kind) full-file.res)
+    ?~  whole  (fail-provider key attempt %output-limit)
+    ?.  =(200 status)  (fail-provider key attempt (http-failure status))
+    =/  result  (provider-result provider u.whole)
+    =/  problem  (result-failure result)
+    ?^  problem  (fail-provider key attempt u.problem)
+    ?-  -.u.active
+      %question  (finish-question question.u.active (need text.result) usage.result)
+      %change    (finish-plan request.u.active (need text.result) usage.result)
+    ==
   ==
 ::
 ++  provider-result
@@ -5059,35 +5068,6 @@
   ?:  (~(has in targets) ref)  ~
   $(rows t.rows, operations [u.parsed operations], targets (~(put in targets) ref))
 ::
-++  take-question
-  |=  [id=@tas attempt=@ud res=client-response:iris]
-  ^-  (quip card _state)
-  =/  found  (~(get by questions.state) id)
-  ?~  found  [~ state]
-  =/  question  u.found
-  ?.  ?&(=(%working status.question) =(attempt attempt.question))  [~ state]
-  =/  key=entity-key  [%question our.bol %root id]
-  ?:  ?=(%toil provider.profile.question)  [~ state]
-  ?-    -.res
-      %progress
-    ?.  (gth bytes-read.res (response-cap %question))  [~ state]
-    =^  moves  state  (system-command [%fail-card-question id attempt %output-limit])
-    [[(cancel-card:net (request-wire key attempt)) moves] state]
-      %cancel
-    (system-command [%fail-card-question id attempt %unreachable])
-      %finished
-    ?:  (provider-deadline-due key)  (expire-provider key attempt)
-    =/  status  status-code.response-header.res
-    =/  whole  (whole-body (response-cap %question) full-file.res)
-    ?~  whole  (system-command [%fail-card-question id attempt %output-limit])
-    ?.  =(200 status)
-      (system-command [%fail-card-question id attempt (http-failure status)])
-    =/  result  (provider-result provider.profile.question u.whole)
-    =/  problem  (result-failure result)
-    ?^  problem  (system-command [%fail-card-question id attempt u.problem])
-    (finish-question question (need text.result) usage.result)
-  ==
-::
 ++  finish-question
   |=  [question=card-question text=@t usage=(unit @ud)]
   ^-  (quip card _state)
@@ -5105,35 +5085,6 @@
   ?.  ?&(?=(^ after) =(%working status.u.after))  [moves state]
   =^  more  state  (system-command [%fail-card-question id attempt %invalid-provider-output])
   [(weld moves more) state]
-::
-++  take-change
-  |=  [id=@tas attempt=@ud res=client-response:iris]
-  ^-  (quip card _state)
-  =/  found  (~(get by changes.state) id)
-  ?~  found  [~ state]
-  =/  request  u.found
-  ?.  ?&(=(%working status.request) =(attempt attempt.request))  [~ state]
-  =/  key=entity-key  [%change our.bol %root id]
-  ?:  ?=(%toil provider.profile.request)  [~ state]
-  ?-    -.res
-      %progress
-    ?.  (gth bytes-read.res (response-cap %change))  [~ state]
-    =^  moves  state  (system-command [%fail-change id attempt %output-limit])
-    [[(cancel-card:net (request-wire key attempt)) moves] state]
-      %cancel
-    (system-command [%fail-change id attempt %unreachable])
-      %finished
-    ?:  (provider-deadline-due key)  (expire-provider key attempt)
-    =/  status  status-code.response-header.res
-    =/  whole  (whole-body (response-cap %change) full-file.res)
-    ?~  whole  (system-command [%fail-change id attempt %output-limit])
-    ?.  =(200 status)
-      (system-command [%fail-change id attempt (http-failure status)])
-    =/  result  (provider-result provider.profile.request u.whole)
-    =/  problem  (result-failure result)
-    ?^  problem  (system-command [%fail-change id attempt u.problem])
-    (finish-plan request (need text.result) usage.result)
-  ==
 ::
 ++  finish-plan
   |=  [request=change-request text=@t usage=(unit @ud)]
@@ -5281,31 +5232,16 @@
 ++  expire-provider
   |=  [key=entity-key attempt=@ud]
   ^-  (quip card _state)
-  =/  failure=action
-    ?+  kind.key  !!
-      %question  [%fail-card-question id.key attempt %timeout]
-      %change    [%fail-change id.key attempt %timeout]
-    ==
-  =^  moves  state  (system-command failure)
+  =^  moves  state  (fail-provider key attempt %timeout)
   [moves (mark-unknown key %timeout)]
 ::
 ++  take-deadline
   |=  [kind=@tas id=@tas attempt=@ud]
   ^-  (quip card _state)
   ?+    kind  [~ state]
-      %question
-    =/  found  (~(get by questions.state) id)
-    ?~  found  [~ state]
-    ?.  ?&(=(%working status.u.found) =(attempt attempt.u.found))  [~ state]
-    =/  key=entity-key  [%question our.bol %root id]
-    ?.  (provider-deadline-due key)  [~ state]
-    =^  moves  state  (expire-provider key attempt)
-    [(weld (cancel-cards key attempt) moves) state]
-      %change
-    =/  found  (~(get by changes.state) id)
-    ?~  found  [~ state]
-    ?.  ?&(=(%working status.u.found) =(attempt attempt.u.found))  [~ state]
-    =/  key=entity-key  [%change our.bol %root id]
+      ?(%question %change)
+    ?~  (active-generation kind id attempt)  [~ state]
+    =/  key=entity-key  [kind our.bol %root id]
     ?.  (provider-deadline-due key)  [~ state]
     =^  moves  state  (expire-provider key attempt)
     [(weld (cancel-cards key attempt) moves) state]
