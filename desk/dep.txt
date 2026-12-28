@@ -4,6 +4,7 @@
 lib/agentio.hoon
 lib/default-agent.hoon
 lib/server.hoon
+lib/skeleton.hoon
 lib/strand.hoon
 lib/strandio.hoon
 > sur
