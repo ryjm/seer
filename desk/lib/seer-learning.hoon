@@ -67,14 +67,12 @@
   ?~  entries  ~
   =/  entry  i.entries
   ?.  (included:ev entry)  $(entries t.entries)
-  =/  source  (~(get by sources) source.entry)
-  ?~  source  `%missing-source
-  ?.  active.u.source  `%archived
-  ?.  =(%ready status.u.source)  `%source-not-ready
-  ?.  =(snapshot.entry snapshot.u.source)  `%stale-snapshot
-  =/  snapshot  (~(get by snapshots.store) (need snapshot.entry))
-  ?~  snapshot  `%purged
-  ?.  =(generation.u.source generation.u.snapshot)  `%stale-generation
+  =/  source  (~(got by sources) source.entry)
+  ?.  active.source  `%archived
+  ?.  =(%ready status.source)  `%source-not-ready
+  ?.  =(snapshot.entry snapshot.source)  `%stale-snapshot
+  =/  snapshot  (~(got by snapshots.store) (need snapshot.entry))
+  ?.  =(generation.source generation.snapshot)  `%stale-generation
   $(entries t.entries)
 ::
 ::  Deliberately omit request identity, attempt, observation time and capture
