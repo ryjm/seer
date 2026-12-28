@@ -807,9 +807,7 @@
           =method   "post"
           =action   "/apps/seer/actions/add-context-source"
           =hx-post  "/apps/seer/actions/add-context-source"
-          ;input(type "hidden", name "scope-kind", value (trip -.scope));
-          ;input(type "hidden", name "scope-id", value (trip id.scope));
-          ;input(type "hidden", name "return", value "inbox");
+          ;*  (context-return-fields scope)
           ;label
             ;span: Source type
             ;select(name "kind", data-context-type "")
@@ -4803,16 +4801,22 @@
             ;span.flip-hide: Hide answer
             ;kbd.key-hint: space
           ==
-          ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.current))}
-          ;div.grade-row
-            ;+  (grade-form rev revision box.learn.current %again "Again" "1")
-            ;+  (grade-form rev revision box.learn.current %hard "Hard" "2")
-            ;+  (grade-form rev revision box.learn.current %good "Good" "3")
-            ;+  (grade-form rev revision box.learn.current %easy "Easy" "4")
-          ==
+          ;*  (review-answer rev revision current)
         ==
       ==
       ;+  (review-assistant rev "/apps/seer/review" 'review')
+    ==
+  ::
+  ++  review-answer
+    |=  [rev=review revision=@t =item]
+    ^-  marl
+    :~  ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.item))}
+        ;div.grade-row
+          ;+  (grade-form rev revision box.learn.item %again "Again" "1")
+          ;+  (grade-form rev revision box.learn.item %hard "Hard" "2")
+          ;+  (grade-form rev revision box.learn.item %good "Good" "3")
+          ;+  (grade-form rev revision box.learn.item %easy "Easy" "4")
+        ==
     ==
   ::
   ::  A card whose front holds cloze deletions. Until the learner asks for
@@ -4859,15 +4863,8 @@
                 ;kbd.key-hint: space
               ==
           ==
-        :~  ;a.flip-bar(href "/apps/seer/review", hx-push-url "false"): Hide answer
-            ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.item))}
-            ;div.grade-row
-              ;+  (grade-form rev revision box.learn.item %again "Again" "1")
-              ;+  (grade-form rev revision box.learn.item %hard "Hard" "2")
-              ;+  (grade-form rev revision box.learn.item %good "Good" "3")
-              ;+  (grade-form rev revision box.learn.item %easy "Easy" "4")
-            ==
-        ==
+        :-  ;a.flip-bar(href "/apps/seer/review", hx-push-url "false"): Hide answer
+        (review-answer rev revision item)
       ==
       ;*  ?.  shown  ~
           [(review-assistant rev url (cat 3 'review/' revision)) ~]
@@ -5005,7 +5002,7 @@
     |=  [provider=ai-provider label=tape request=(unit login-request)]
     ^-  manx
     =/  account=(unit account-view)  (~(get by accounts) provider)
-    ?~  request  (login-idle-card provider label account)
+    ?~  request  (login-account-card provider label account ~)
     =/  req=login-request  u.request
     ?-  status.req
         %pending
@@ -5018,8 +5015,8 @@
         %challenge
       (login-challenge-card label req)
         %done
-      ?~  account  (login-idle-card provider label ~)
-      (login-done-card provider label u.account req)
+      ?~  account  (login-account-card provider label ~ ~)
+      (login-account-card provider label account request)
         %failed
       (login-failed-card label req)
     ==
@@ -5066,8 +5063,8 @@
           ;p.proposal-conflict: This ship can no longer renew the sign-in. Sign in again.
     ==
   ::
-  ++  login-idle-card
-    |=  [provider=ai-provider label=tape account=(unit account-view)]
+  ++  login-account-card
+    |=  [provider=ai-provider label=tape account=(unit account-view) done=(unit login-request)]
     ^-  manx
     ;article.panel.provider(data-key-item "login|{(trip provider)}", tabindex "-1")
       ;h3: {label}
@@ -5079,8 +5076,9 @@
           ;details.technical
             ;summary: Manage sign-in
             ;div.disclosure-body
-              ;+  (login-start-form provider %.y)
-              ;+  (logout-form provider)
+              ;*  ?~  done
+                    ~[(login-start-form provider %.y) (logout-form provider)]
+                  ~[(logout-form provider) (login-cancel-form u.done "Dismiss")]
             ==
           ==
       ;+  (import-account-details provider label)
@@ -5175,23 +5173,6 @@
       ;h3: {label}
       ;p.muted: {message}
       ;+  (login-cancel-form req "Cancel")
-    ==
-  ::
-  ++  login-done-card
-    |=  [provider=ai-provider label=tape account=account-view req=login-request]
-    ^-  manx
-    ;article.panel.provider(data-key-item "login|{(trip provider)}", tabindex "-1")
-      ;h3: {label}
-      ;+  (account-summary provider `account)
-      ;+  (refresh-catalog-form provider)
-      ;details.technical
-        ;summary: Manage sign-in
-        ;div.disclosure-body
-          ;+  (logout-form provider)
-          ;+  (login-cancel-form req "Dismiss")
-        ==
-      ==
-      ;+  (import-account-details provider label)
     ==
   ::
   ++  login-failure-tape
