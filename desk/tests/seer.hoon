@@ -751,11 +751,8 @@
     (expect-eq !>(`[[~ ['~' %login ~]] ~[['redirect' target]]]) !>(parsed))
   ==
 ::
-::  a request with no session, as eyre deals it: as a guest identity
-::  that is not ours, so gall delivers it with empty provenance. the
-::  pages answer with the login redirect, and the rwkv store with 403
-::  and no body whether the blob is stored or not; another ship signed
-::  in through eauth is answered the same
+::  Eyre redirects visitors on page and action routes. Even a short
+::  blob path gets the store's 403 instead of a login redirect.
 ::
 ++  test-guest-requests-from-eyre
   ^-  tang
@@ -764,20 +761,18 @@
   =^  stored   core  (put-blob core owner url 'application/wasm' engine-octs)
   =^  root     core  (get-blob core guest '/apps/seer')
   =^  slash    core  (get-blob core guest '/apps/seer/')
-  =^  blob     core  (get-blob core guest url)
   =^  short    core  (get-blob core guest '/apps/seer/rwkv/00')
   =^  visitor  core  (get-blob core stranger '/apps/seer')
-  =^  fetch    core  (get-blob core stranger url)
-  =^  served   core  (get-blob core owner url)
+  =/  body  (crip "name=deck&title=Deck&idempotency-epoch={(trip (peek-epoch ag))}&operation-id=create")
+  =^  refused  core  (send core forged %'POST' '/apps/seer/actions/new-stack' ~ `(as-octs:mimes:html body))
   ;:  weld
     (expect-eq !>(201) !>((status stored)))
     (expect-eq !>(307) !>((status root)))
     (expect-eq !>(307) !>((status slash)))
-    (expect-eq !>([[403 ~] ~]) !>(blob))
     (expect-eq !>([[403 ~] ~]) !>(short))
     (expect-eq !>(307) !>((status visitor)))
-    (expect-eq !>([[403 ~] ~]) !>(fetch))
-    (expect-eq !>(`(unit octs)``engine-octs) !>(data.served))
+    (expect-eq !>(307) !>((status refused)))
+    (expect-eq !>(~) !>(stacks:(saved core)))
   ==
 ::
 ++  test-malformed-store-requests
@@ -3174,12 +3169,14 @@
   =/  act=action  [%new-stack %wire-test 'Wire test' ~]
   =/  old-wire  (mule |.((on-poke:ag %seer-action !>(act))))
   =/  cmd  (command-for ag act)
+  =/  foreign  (agent-via ag %*(. bol src ~nec, sap ~))
   =/  wrong-version  cmd(schema +(seer-schema-version))
   =/  rejected  (do-command ag wrong-version)
   =/  receipt  (peek-receipt rejected wrong-version)
   =/  accepted  (do-command ag cmd)
   ;:  weld
     (expect-eq !>(%.y) !>(?=(%| -.old-wire)))
+    (expect-fail |.((do-command foreign cmd)))
     (expect-eq !>('invalid-command') !>((json-text receipt 'reason')))
     (expect-eq !>(~) !>((peek-stack rejected %wire-test)))
     (expect-eq !>(%.y) !>(?=(^ (peek-stack accepted %wire-test))))

@@ -3070,8 +3070,6 @@
   ^-  (quip card _state)
   ?-  -.act
       %new-stack
-    ?.  =(our.bol src.bol)
-      [~ state]
     ?:  (~(has by stacks) name.act)  (fail-action %conflict %stack-id-in-use)
     ::
     =/  conf=stack-info
