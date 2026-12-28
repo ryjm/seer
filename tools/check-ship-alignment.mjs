@@ -242,8 +242,6 @@ export async function checkAlignment(config, cookie) {
   };
 }
 
-// SEER_MCP_URL and SEER_MCP_COOKIE win; ~/.config/seer/ai-bridge.json supplies
-// whichever is unset from its mcpUrl and cookie fields.
 export async function resolveConnection(env = process.env, configPath = join(homedir(), ".config", "seer", "ai-bridge.json")) {
   let file = {};
   if (!env.SEER_MCP_URL || !env.SEER_MCP_COOKIE) {

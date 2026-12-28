@@ -416,10 +416,10 @@ test("real artifact: the ABI refuses negative lengths and null pointers", { skip
   const input = new TextEncoder().encode(JSON.stringify({ now_ms, events }));
   assert.equal(x.predict(0, input.length), 0, "predict refuses a null pointer");
   assert.equal(x.predict(x.alloc(4), -1), 0, "predict refuses a negative length");
-  assert.notEqual(x.predict(put(input), input.length), 0, "the instance still predicts");
-  assert.equal(JSON.parse(new TextDecoder().decode(
-    new Uint8Array(x.memory.buffer, x.predict(put(input), input.length), x.output_len()),
-  )).length, cards.size);
+  const output = x.predict(put(input), input.length);
+  assert.notEqual(output, 0, "the instance still predicts");
+  const bytes = new Uint8Array(x.memory.buffer, output, x.output_len());
+  assert.equal(JSON.parse(new TextDecoder().decode(bytes)).length, cards.size);
 });
 
 // The features a module was compiled for, from its target_features custom

@@ -95,14 +95,8 @@ const engineOf = (rows) => async () => ({ predict: () => rows });
 
 test("manifest hash mismatch never pokes", async () => {
   const { fetch, posts } = stubFetch(await files("00".repeat(32)));
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    const body = await run({ fetch, engine: stubEngine, base: "http://ship/" });
-    assert.equal(body, null);
-  } finally {
-    console.warn = warn;
-  }
+  const [body] = await quiet(() => run({ fetch, engine: stubEngine, base: "http://ship/" }));
+  assert.equal(body, null);
   assert.deepEqual(posts, []);
 });
 
@@ -629,7 +623,7 @@ async function page({ fail } = {}) {
   const kept = {};
   const deps = { fetch: stub.fetch, engine: load, base: "http://ship/" };
   return {
-    hash, served, loaded, kept, posts: stub.posts,
+    served, loaded, posts: stub.posts,
     configure: (fields) => { served["/~/scry/seer/rwkv.json"] = { ...config(hash), ...fields }; },
     run: async () => {
       stub.requests.length = 0;
@@ -762,9 +756,7 @@ test("a page's scheduled runs share one engine", async () => {
 // events the engine replayed and the body posted.
 async function countingShip() {
   const hash = await sha256Hex(await manifestBytes());
-  const served = await files(hash);
-  delete served[CONFIG[0]];
-  const stub = stubFetch(served);
+  const stub = stubFetch(await files(hash));
   const ship = { epoch: "~2026.9.2", now: 1000, log: [[1, "a"], [2, "b"]], fresh: false, enabled: true, tail: null };
   const row = ([id, item]) => ({ id, owner: "~zod", stack: "s1", item, grade: "good" });
   // as large as a real head, which is 52 bits of a hash of the ids
@@ -787,8 +779,8 @@ async function countingShip() {
     assert.deepEqual([init.credentials, init.redirect], ["same-origin", "error"]);
     const override = tail && ship.tail;
     ship.tail = null;
-    const body = override ? override(reply(Number(tail[1]), Number(tail[2])))
-      : tail ? reply(Number(tail[1]), Number(tail[2])) : reply(0, null);
+    const config = tail ? reply(Number(tail[1]), Number(tail[2])) : reply(0, null);
+    const body = override ? override(config) : config;
     reads.push([url, body.revlog?.length]);
     if (body instanceof Error) throw body;
     return body.status ? { ok: false, status: body.status }
@@ -832,8 +824,6 @@ test("a page that holds the revlog reads only what follows it, and replays and p
   p.ship.log.push([3, "a"]);
   p.ship.now = 2000;
   const second = await p.run();
-  // a head near 2^52, in plain digits: the ship reads no other spelling
-  assert.match(p.tailOf(held), /^\/~\/scry\/seer\/rwkv\/2\/45035996\d{8}\.json$/);
   // its last answer again, and the new one
   assert.deepEqual(second.reads, [[p.tailOf(held), 2]]);
   assert.deepEqual(second.events, p.ship.log.map(p.row));

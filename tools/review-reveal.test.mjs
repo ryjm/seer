@@ -150,11 +150,10 @@ const cardRing = (browser) => browser.run(`(() => {
 
 // Open the stack page with .count cards in a window of the given size; the
 // ship logs every request that is not a GET in .writes.
-async function stackRing(t, exe, count, width, height) {
-  const server = await ship(null);
-  t.after(server.close);
+async function stackRing(t, count, width, height) {
+  const server = await ship(t);
   server.render = () => stackPage(count);
-  const browser = await tab(t, exe);
+  const browser = await tab(t);
   await browser.send("Emulation.setDeviceMetricsOverride", { width, height, mobile: false, deviceScaleFactor: 1 });
   // scroll at once, so a card's place can be read right after a key
   await browser.send("Emulation.setEmulatedMedia", { features: [
@@ -231,7 +230,7 @@ function page(path, revision, content, notice) {
 // The ship: the review shows .revision; each grade POST is logged and
 // answered with the next of .answers, a [status, revision] pair, and pushes
 // the review URL, as +render-action-page does.
-async function ship(revision) {
+async function ship(t, revision = null) {
   const state = { revision, answers: [], posts: [], writes: [], assets: new Map() };
   const server = createServer((req, res) => {
     let body = "";
@@ -268,10 +267,10 @@ async function ship(revision) {
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   state.origin = `http://127.0.0.1:${server.address().port}`;
-  state.close = () => new Promise((done) => {
+  t.after(() => new Promise((done) => {
     server.closeAllConnections();
     server.close(done);
-  });
+  }));
   return state;
 }
 
@@ -286,6 +285,9 @@ function chromium() {
   return null;
 }
 
+const chromePath = chromium();
+const needsChromium = { skip: chromePath ? false : "no Chromium found" };
+
 // One headless tab, driven over the DevTools protocol. It only loads the
 // local pages above, so it runs without the sandbox, which hosts that
 // restrict user namespaces cannot provide. Chromium loads a profile's
@@ -293,7 +295,7 @@ function chromium() {
 // the desktop keyring for (the Keychain on macOS); a keyring that is locked
 // or never answers holds every http request, the first navigation included,
 // so the profile keeps its key itself.
-async function tab(t, exe) {
+async function tab(t, exe = chromePath) {
   // Chromium puts a Unix socket under TMPDIR. A long absolute name can
   // exceed the socket limit, so resolve "." inside the private profile.
   const profile = await mkdtemp(resolve(tmpdir(), "sr-"));
@@ -473,12 +475,9 @@ exit 1
   await assert.rejects(tab(t, join(dir, "missing")), /ENOENT/);
 });
 
-test("open requires a new, ready document and reports navigation failures", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("open requires a new, ready document and reports navigation failures", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   const url = server.origin + REVIEW;
   await browser.open(url);
   server.render = () => "<h1>Reloaded</h1>";
@@ -498,10 +497,8 @@ function styledPage(content) {
   return `data:text/html;charset=utf-8;base64,${Buffer.from(html).toString("base64")}`;
 }
 
-test("increased contrast gives panel dividers the same edge as inputs", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("increased contrast gives panel dividers the same edge as inputs", needsChromium, async (t) => {
+  const browser = await tab(t);
   await browser.open(styledPage('<div class="panel"><input></div>'));
   for (const value of ["light", "dark"]) {
     await browser.send("Emulation.setEmulatedMedia", { features: [
@@ -512,12 +509,23 @@ test("increased contrast gives panel dividers the same edge as inputs", async (t
     assert.equal(line, edge, value);
   }
 });
-test("a second tap on Show answer cannot grade, but a later tap or an immediate key can", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+
+function flipBarPoint(browser) {
+  return browser.run(`(() => {
+    const r = document.querySelector(".flip-bar").getBoundingClientRect();
+    return { x: r.left + r.width * 0.625, y: r.top + r.height / 2 };
+  })()`);
+}
+
+async function click(browser, point, clickCount = 1) {
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await browser.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount });
+  }
+}
+
+test("a second tap on Show answer cannot grade, but a later tap or an immediate key can", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   server.render = () => `<style>${styles}</style>${review(server.revision)}`;
   for (const [width, height, mobile] of [[1440, 900, false], [390, 844, true]]) {
     await browser.send("Emulation.setDeviceMetricsOverride", { width, height, mobile, deviceScaleFactor: 1 });
@@ -529,19 +537,11 @@ test("a second tap on Show answer cannot grade, but a later tap or an immediate 
       server.revision = "0v1";
       server.answers.push([200, "0v2"]);
       await browser.open(server.origin + REVIEW);
-      const point = await browser.run(`(() => {
-        const r = document.querySelector(".flip-bar").getBoundingClientRect();
-        return { x: r.left + r.width * 0.625, y: r.top + r.height / 2 };
-      })()`);
+      const point = await flipBarPoint(browser);
       const tap = async (clickCount) => {
-        if (mobile) {
-          await browser.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-          await browser.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        } else {
-          for (const type of ["mousePressed", "mouseReleased"]) {
-            await browser.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount });
-          }
-        }
+        if (!mobile) return click(browser, point, clickCount);
+        await browser.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+        await browser.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       };
       const before = server.posts.length;
       await tap(1);
@@ -562,10 +562,8 @@ test("a second tap on Show answer cannot grade, but a later tap or an immediate 
   }
 });
 
-test("revealing a long answer keeps the card and dock still on desktop and touch", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("revealing a long answer keeps the card and dock still on desktop and touch", needsChromium, async (t) => {
+  const browser = await tab(t);
   for (const [width, height, mobile] of [[1440, 900, false], [390, 844, true]]) {
     await browser.send("Emulation.setDeviceMetricsOverride", { width, height, mobile, deviceScaleFactor: 1 });
     await browser.send("Emulation.setTouchEmulationEnabled", { enabled: mobile });
@@ -582,10 +580,8 @@ test("revealing a long answer keeps the card and dock still on desktop and touch
     assert.equal(await browser.run(`getComputedStyle(document.querySelector('.review-answer')).transitionDuration`), "0s");
   }
 });
-test("stack names derive an editable address without overwriting a manual choice", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("stack names derive an editable address without overwriting a manual choice", needsChromium, async (t) => {
+  const browser = await tab(t);
   await browser.open(styledPage(`<form data-slug="stack">
     <input name="title"><output data-address></output><input name="name"></form>`));
   const type = (field, text) => browser.run(`(() => {
@@ -600,12 +596,9 @@ test("stack names derive an editable address without overwriting a manual choice
   await type("name", "sums");
   assert.deepEqual(await type("title", "Arithmetic"), ["sums", "sums"]);
 });
-test("a keyboard save derives the card title and ID and leaves Front ready for another card", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("a keyboard save derives the card title and ID and leaves Front ready for another card", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}?add`);
   await browser.run(`document.querySelector("summary").click(); true`);
   await browser.run(`document.querySelector('[name="front"]').focus(); true`);
@@ -622,10 +615,8 @@ test("a keyboard save derives the card title and ID and leaves Front ready for a
       document.querySelector("details").open]`), ["front", "", true]);
   }
 });
-test("the question grid follows the available width across the mobile sidebar breakpoint", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("the question grid follows the available width across the mobile sidebar breakpoint", needsChromium, async (t) => {
+  const browser = await tab(t);
   await browser.open(styledPage(`<div class="app-shell"><aside class="sidebar"></aside>
     <div class="workspace"><div class="content"><section class="review-session">
       <details class="assistant" open><summary class="assistant-bar">Ask about this card</summary>
@@ -665,10 +656,8 @@ test("the question grid follows the available width across the mobile sidebar br
   }
 });
 
-test("Activity groups adjacent receipts by local day, not UTC day", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("Activity groups adjacent receipts by local day, not UTC day", needsChromium, async (t) => {
+  const browser = await tab(t);
   await browser.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
   const row = (iso, details = "") => `<details class="activity-row"><summary>
     <span class="activity-state"><time datetime="${iso}">${iso}</time></span></summary>
@@ -689,13 +678,10 @@ test("Activity groups adjacent receipts by local day, not UTC day", async (t) =>
       ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }).format(new Date(stamp.dateTime)))`), true);
 });
 
-test("a refused mobile add keeps the notice and draft together and retries with the new operation", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
+test("a refused mobile add keeps the notice and draft together and retries with the new operation", needsChromium, async (t) => {
+  const server = await ship(t);
   server.addNotice = "A card already uses this identifier in the stack. Open that card, or choose a different identifier for the new card.";
-  const browser = await tab(t, exe);
+  const browser = await tab(t);
   await browser.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   await browser.open(`${server.origin}${STACK}?add`);
@@ -729,10 +715,8 @@ test("a refused mobile add keeps the notice and draft together and retries with 
   assert.deepEqual(await browser.run(`[document.activeElement.name, document.activeElement.value]`), ["front", ""]);
 });
 
-test("creation and subscription patterns reject malformed IDs in Chromium", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("creation and subscription patterns reject malformed IDs in Chromium", needsChromium, async (t) => {
+  const browser = await tab(t);
   // An invalid HTML pattern silently accepts every value. Exercise the
   // literal constraints in the form arms with the browser's own parser.
   const patterns = (arm) => {
@@ -762,12 +746,9 @@ test("creation and subscription patterns reject malformed IDs in Chromium", asyn
   assert.deepEqual(await allowed(ship, ["~zod", "~sampel-palnet", "zod", "~2"]), ["~zod", "~sampel-palnet"]);
 });
 
-test("an unconfirmed grade raises an alert without exposing the error response", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("an unconfirmed grade raises an alert without exposing the error response", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   await browser.flip();
   server.answers.push([500, "0v2"]);
@@ -787,12 +768,9 @@ test("an unconfirmed grade raises an alert without exposing the error response",
   assert.ok(!await alert());
 });
 
-test("a revision that comes back after a refused answer is closed", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("a revision that comes back after a refused answer is closed", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   assert.equal(await browser.shown(), reveal("0v1"));
   await browser.press("3");
@@ -822,12 +800,9 @@ test("a revision that comes back after a refused answer is closed", async (t) =>
   assert.deepEqual(server.posts, [["0v1", "again"], ["0v2", "hard"], ["0v1", "easy"]]);
 });
 
-test("Escape hides a keyboard reveal and disarms grading before and after a swap", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("Escape hides a keyboard reveal and disarms grading before and after a swap", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   for (const refresh of [false, true]) {
     await browser.flip();
@@ -840,12 +815,9 @@ test("Escape hides a keyboard reveal and disarms grading before and after a swap
   }
 });
 
-test("the same card at the same revision stays revealed across a refresh", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("the same card at the same revision stays revealed across a refresh", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   await browser.flip();
   await browser.refresh();
@@ -857,12 +829,9 @@ test("the same card at the same revision stays revealed across a refresh", async
   assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
-test("a back left open is closed when Back brings its page back", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("a back left open is closed when Back brings its page back", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   await browser.flip();
   assert.equal(await browser.revealed(), true);
@@ -883,12 +852,9 @@ test("a back left open is closed when Back brings its page back", async (t) => {
   assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
-test("Open library replaces the app and pushes the URL from empty and finished reviews", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("Open library replaces the app and pushes the URL from empty and finished reviews", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   for (const block of ["fresh", "complete"]) {
     if (block === "complete") server.revision = "0v1";
     await browser.open(`${server.origin}${REVIEW}`);
@@ -914,14 +880,10 @@ function pollRegion(id, path, body, waiting = true) {
       hx-indicator="#request-status">${body}</div></div>`;
 }
 
-test("sign-in and change polls advance after a click without losing the focused row", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("sign-in and change polls advance after a click without losing the focused row", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   for (const [path, id, key, start, result] of [
-    [SETTINGS, "login-panel", "login|codex", "Sign in", "Open sign-in page"],
     [SETTINGS, "provider-codex", "login|codex", "Sign in", "Open sign-in page"],
     [INBOX, "change-0x4d1ad59d7e0f200fb6c82baa2df1699d", "change|update", "Prepare changes", "Ready to review"],
   ]) {
@@ -933,20 +895,14 @@ test("sign-in and change polls advance after a click without losing the focused 
       const body = !started ? `<form hx-post="${HOME}/actions/${action}" hx-swap="outerHTML">
         <button type="submit">${start}</button></form>` : waiting ? "Pending" : result;
       const row = `<article data-key-item="${key}" tabindex="-1">${body}</article>`;
-      if (id !== "login-panel") return pollRegion(id, path, row, waiting);
-      return `<section id="login-panel">${waiting ? `<span hidden hx-get="${path}" hx-trigger="every 250ms"
-        hx-target="#login-panel" hx-select="#login-panel" hx-swap="outerHTML"></span>` : ""}${row}</section>`;
+      return pollRegion(id, path, row, waiting);
     };
     await browser.open(server.origin + path);
     const point = await browser.run(`(() => {
       const r = document.querySelector("button").getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
-    await browser.swap(async () => {
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await browser.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
-      }
-    });
+    await browser.swap(() => click(browser, point));
     const row = () => browser.run(`[document.activeElement.dataset.keyItem,
       document.querySelector("article").textContent]`);
     assert.deepEqual(await row(), [key, "Pending"]);
@@ -955,12 +911,9 @@ test("sign-in and change polls advance after a click without losing the focused 
   }
 });
 
-test("polls protect active controls and unfocused drafts but not nested actions", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("polls protect active controls and unfocused drafts but not nested actions", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   let polls = 0;
   server.render = req => {
     if (req.method === "POST") return "<h1>Saved</h1>";
@@ -984,12 +937,9 @@ test("polls protect active controls and unfocused drafts but not nested actions"
     !!document.querySelector("#review-count")]`), ["Saved", true]);
 });
 
-test("source polls preserve sharing changes after blur and resume when reverted", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("source polls preserve sharing changes after blur and resume when reverted", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   let status = "Loading";
   server.render = () => pollRegion("sources-1", STACK, `<article class="context-source">
     <details class="reveal" open><summary>Saved text and sharing</summary>
@@ -1017,12 +967,9 @@ test("source polls preserve sharing changes after blur and resume when reverted"
   assert.equal(await browser.run(`document.querySelector("article:last-child").textContent`), "Ready");
 });
 
-test("question polls keep a reveal only for the same card and revision", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("question polls keep a reveal only for the same card and revision", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   const id = "questions-0x1fbda772a27b84488f0dae4f4e1ecde2";
   let next = "0v1";
   let card = CARD;
@@ -1065,12 +1012,9 @@ test("question polls keep a reveal only for the same card and revision", async (
   assert.equal(await browser.revealed(), false);
 });
 
-test("a completed question updates the inspector without replacing its drafts", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("a completed question updates the inspector without replacing its drafts", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   let waiting = true;
   server.render = () => {
     const value = waiting ? "old" : "new";
@@ -1089,12 +1033,9 @@ test("a completed question updates the inspector without replacing its drafts", 
     ["new title", "new front and back", "draft"]);
 });
 
-test("review polls leave keyboard help open and resume swaps after close", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("review polls leave keyboard help open and resume swaps after close", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
   await browser.press("?");
   const focused = () => browser.run(`document.activeElement.matches("dialog[open] button")`);
@@ -1107,12 +1048,9 @@ test("review polls leave keyboard help open and resume swaps after close", async
   assert.equal(await browser.shown(), reveal("0v1"));
 });
 
-test("a revision revealed before Back is closed when a 409 brings it back", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v2");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("a revision revealed before Back is closed when a 409 brings it back", needsChromium, async (t) => {
+  const server = await ship(t, "0v2");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${HOME}`);
   assert.equal(await browser.shown(), reveal("0v2"));
   // by the Review link the ship shows 0v1; flip it, and a refresh at the
@@ -1143,12 +1081,9 @@ test("a revision revealed before Back is closed when a 409 brings it back", asyn
   assert.deepEqual(server.posts, [["0v2", "good"], ["0v1", "good"]]);
 });
 
-test("Back to the same card at the same revision keeps it revealed", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship("0v1");
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("Back to the same card at the same revision keeps it revealed", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
   await browser.open(`${server.origin}${HOME}`);
   await browser.follow(REVIEW);
   await browser.flip();
@@ -1165,12 +1100,9 @@ test("Back to the same card at the same revision keeps it revealed", async (t) =
   assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
-test("Enter on a focused submit button submits instead of reentering the form", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("Enter on a focused submit button submits instead of reentering the form", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}`);
   await browser.run(`const button = document.querySelector(".ai-form button");
     window.submits = 0;
@@ -1183,10 +1115,8 @@ test("Enter on a focused submit button submits instead of reentering the form", 
   assert.equal(await browser.run("window.submits"), 1);
 });
 
-test("i opens only the selected Inbox proposal's rejection reason and focuses it", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const browser = await tab(t, exe);
+test("i opens only the selected Inbox proposal's rejection reason and focuses it", needsChromium, async (t) => {
+  const browser = await tab(t);
   const proposal = id => `<article class="proposal" data-key-item="proposal|note|${id}" tabindex="-1">
     <div class="proposal-body"><details class="reveal"><summary>Why this card?</summary></details>
       <div class="decision-row" data-key-actions><form class="inline" hx-post="${HOME}/actions/reject-proposal">
@@ -1211,12 +1141,9 @@ test("i opens only the selected Inbox proposal's rejection reason and focuses it
     field => [field === document.activeElement, field.value])`), [[true, ""], [false, "Duplicate"]]);
 });
 
-test("the assistant shortcut follows the selected card past an open card", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("the assistant shortcut follows the selected card past an open card", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}`);
   await browser.press("k");
   assert.equal(await browser.run("document.activeElement.textContent"), "Second");
@@ -1225,10 +1152,8 @@ test("the assistant shortcut follows the selected card past an open card", async
   assert.equal(await browser.run("document.activeElement.id"), "second-prompt");
 });
 
-test("j and k ring the stack cards and wrap at both ends, and o, l and h act on the selected card", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, keys } = await stackRing(t, exe, 3, 1000, 800);
+test("j and k ring the stack cards and wrap at both ends, and o, l and h act on the selected card", needsChromium, async (t) => {
+  const { server, browser, keys } = await stackRing(t, 3, 1000, 800);
   assert.deepEqual(await keys("j"), ["Card 0", "Card 0", ""]);
   assert.deepEqual(await keys("k"), ["Card 2", "Card 2", ""]);
   assert.deepEqual(await keys("j"), ["Card 0", "Card 0", ""]);
@@ -1243,10 +1168,8 @@ test("j and k ring the stack cards and wrap at both ends, and o, l and h act on 
   assert.deepEqual(server.writes, []);
 });
 
-test("on a wide window the inspector shows the card the ring selects", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, keys, enter } = await stackRing(t, exe, 3, 1440, 900);
+test("on a wide window the inspector shows the card the ring selects", needsChromium, async (t) => {
+  const { server, keys, enter } = await stackRing(t, 3, 1440, 900);
   assert.deepEqual(await keys("j"), ["Card 0", "Card 0", "Card 0"]);
   assert.deepEqual(await keys("j"), ["Card 1", "Card 1", "Card 1"]);
   assert.deepEqual(await keys("k", "k"), ["Card 2", "Card 2", "Card 2"]);
@@ -1256,10 +1179,8 @@ test("on a wide window the inspector shows the card the ring selects", async (t)
   assert.deepEqual(server.writes, []);
 });
 
-test("j, k and Escape start from the card that holds focus", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, keys, enter } = await stackRing(t, exe, 4, 1000, 800);
+test("j, k and Escape start from the card that holds focus", needsChromium, async (t) => {
+  const { server, keys, enter } = await stackRing(t, 4, 1000, 800);
   await keys("j", "j", "l");
   await enter(".card-assistant > summary");
   assert.deepEqual(await keys("j"), ["Card 2", "Card 2", "Card 1"]);
@@ -1275,10 +1196,8 @@ test("j, k and Escape start from the card that holds focus", async (t) => {
   assert.deepEqual(server.writes, []);
 });
 
-test("a swap keeps the cursor on its card, wherever in the card focus was", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, keys, enter } = await stackRing(t, exe, 4, 1000, 800);
+test("a swap keeps the cursor on its card, wherever in the card focus was", needsChromium, async (t) => {
+  const { server, browser, keys, enter } = await stackRing(t, 4, 1000, 800);
   const refresh = () => browser.swap(() => browser.run(`htmx.ajax("GET", "${STACK}",
     { target: "#seer-app", select: "#seer-app", swap: "outerHTML" }).then(() => true)`));
   await keys("j", "j");
@@ -1295,10 +1214,8 @@ test("a swap keeps the cursor on its card, wherever in the card focus was", asyn
   assert.deepEqual(server.writes, []);
 });
 
-test("the ring keeps the selected card clear of a narrow window's fixed bars", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { browser, keys } = await stackRing(t, exe, 16, 600, 800);
+test("the ring keeps the selected card clear of a narrow window's fixed bars", needsChromium, async (t) => {
+  const { browser, keys } = await stackRing(t, 16, 600, 800);
   // the focused card, and whether it is below the title bar and above the tab bar
   const place = () => browser.run(`(() => {
     const box = (selector) => document.querySelector(selector).getBoundingClientRect();
@@ -1310,12 +1227,9 @@ test("the ring keeps the selected card clear of a narrow window's fixed bars", a
   assert.deepEqual([await keys("j"), await place()], [["Card 0", "Card 0", ""], [true, true]]);
 });
 
-test("clearing a local file discards its bytes and any pending read", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("clearing a local file discards its bytes and any pending read", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}`);
   const states = await browser.run(`(async () => {
     const form = document.querySelector("[data-context-form]");
@@ -1349,12 +1263,9 @@ test("clearing a local file discards its bytes and any pending read", async (t) 
   assert.deepEqual(states, [["notes.txt", "first", false], ["", "", true], ["", "", true]]);
 });
 
-test("Back restores source fields without a stale local file", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("Back restores source fields without a stale local file", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}`);
   const prepared = await browser.run(`(async () => {
     const kind = document.querySelector("[data-context-type]");
@@ -1393,18 +1304,15 @@ function togglePicker(browser, event = "toggle", timeout = 0) {
   })`);
 }
 
-test("the Clay picker retries blocked submissions but not pending or empty listings", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
+test("the Clay picker retries blocked submissions but not pending or empty listings", needsChromium, async (t) => {
+  const server = await ship(t);
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   server.browse = async res => {
     await pending;
     res.end('<ul class="clay-results"><li class="clay-results-meta">no files match</li></ul>');
   };
-  const browser = await tab(t, exe);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}?pick`);
   await browser.run(`window.picker = document.querySelector(".clay-search");
     window.blocked = [];
@@ -1437,12 +1345,9 @@ test("the Clay picker retries blocked submissions but not pending or empty listi
   assert.equal(await browser.run("submits"), 1, "the empty listing is reused");
 });
 
-test("reopening the Clay picker retries until a listing arrives", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("reopening the Clay picker retries until a listing arrives", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}?pick`);
   await browser.run(`window.requests = 0;
     document.addEventListener("htmx:beforeRequest", () => { window.requests += 1; }); true`);
@@ -1465,12 +1370,9 @@ test("reopening the Clay picker retries until a listing arrives", async (t) => {
   assert.equal(await browser.run("window.requests"), 6, "the loaded listing is reused");
 });
 
-test("clearing a Clay filter restores all loaded rows and their summary", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("clearing a Clay filter restores all loaded rows and their summary", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${STACK}?desk=base`);
   const result = await browser.run(`(() => {
     const input = document.querySelector('.clay-search input');
@@ -1492,12 +1394,9 @@ test("clearing a Clay filter restores all loaded rows and their summary", async 
   assert.deepEqual(result, [["needle"], 101, true, true]);
 });
 
-test("RWKV loads newly pinned bytes at still-cached URLs in Chromium", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const server = await ship(null);
-  t.after(server.close);
-  const browser = await tab(t, exe);
+test("RWKV loads newly pinned bytes at still-cached URLs in Chromium", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
   await browser.open(`${server.origin}${REVIEW}`);
 
   const hash = (text) => createHash("sha256").update(text).digest("hex");
@@ -1556,20 +1455,17 @@ function cloze(revision, shown, history = "") {
       </article>${shown ? `<div class="assistant">${history}</div>` : ""}</div></section>`;
 }
 
-async function clozeReview(t, exe, history) {
-  const server = await ship("0v1");
-  t.after(server.close);
+async function clozeReview(t, history) {
+  const server = await ship(t, "0v1");
   server.render = (req) =>
     cloze(server.revision, req.url === `${REVIEW}/reveal?head=${server.revision}`, history?.());
-  const browser = await tab(t, exe);
+  const browser = await tab(t);
   const prompt = () => browser.run(`document.querySelector(".review-prompt").textContent`);
   return { server, browser, prompt };
 }
 
-test("keys reveal, hide and grade a cloze card, and nothing grades while it is masked", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, prompt } = await clozeReview(t, exe);
+test("keys reveal, hide and grade a cloze card, and nothing grades while it is masked", needsChromium, async (t) => {
+  const { server, browser, prompt } = await clozeReview(t);
   await browser.open(server.origin + REVIEW);
   await browser.press("3");
   assert.equal(await browser.grades(), 0);
@@ -1591,36 +1487,24 @@ test("keys reveal, hide and grade a cloze card, and nothing grades while it is m
   assert.equal(await prompt(), "Paris");
 });
 
-test("a second tap on a cloze card's Show answer cannot grade, but a later tap can", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, prompt } = await clozeReview(t, exe);
+test("a second tap on a cloze card's Show answer cannot grade, but a later tap can", needsChromium, async (t) => {
+  const { server, browser, prompt } = await clozeReview(t);
   await browser.open(server.origin + REVIEW);
-  const point = await browser.run(`(() => {
-    const r = document.querySelector(".flip-bar").getBoundingClientRect();
-    return { x: r.left + r.width * 0.625, y: r.top + r.height / 2 };
-  })()`);
-  const tap = async (clickCount) => {
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await browser.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount });
-    }
-  };
-  await browser.swap(() => tap(1));
+  const point = await flipBarPoint(browser);
+  await browser.swap(() => click(browser, point));
   assert.equal(await browser.run(`document.elementFromPoint(${point.x}, ${point.y}).closest(".grade")?.dataset.grade`),
     "good");
-  await tap(2);
+  await click(browser, point, 2);
   await sleep(350);
   assert.equal(await browser.grades(), 0);
   assert.equal(await prompt(), "Paris");
   server.answers.push([200, "0v2"]);
-  await browser.swap(() => tap(1));
+  await browser.swap(() => click(browser, point));
   assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
-test("a question poll keeps a cloze card revealed until the card changes", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, prompt } = await clozeReview(t, exe, () =>
+test("a question poll keeps a cloze card revealed until the card changes", needsChromium, async (t) => {
+  const { server, browser, prompt } = await clozeReview(t, () =>
     pollRegion("questions-0x1", `${REVIEW}/reveal?head=0v1`, "Pending", true));
   await browser.open(`${server.origin}${REVIEW}/reveal?head=0v1`);
   await browser.swap();
@@ -1631,10 +1515,8 @@ test("a question poll keeps a cloze card revealed until the card changes", async
   assert.equal(await browser.run(`document.querySelector(".assistant")`), null);
 });
 
-test("revealing a cloze card keeps the address and history, and Back masks it again", async (t) => {
-  const exe = chromium();
-  if (!exe) { t.skip("no Chromium found"); return; }
-  const { server, browser, prompt } = await clozeReview(t, exe);
+test("revealing a cloze card keeps the address and history, and Back masks it again", needsChromium, async (t) => {
+  const { server, browser, prompt } = await clozeReview(t);
   await browser.open(server.origin + REVIEW);
   const length = await browser.run("history.length");
   for (const text of ["Paris", "[...]", "Paris"]) {

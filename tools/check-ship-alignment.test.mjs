@@ -216,12 +216,16 @@ test("a valid active-work orientation exceeding 4 KiB is not reported as protoco
   assert.ok(result.structured_bytes.orientation > 4096);
 });
 
+async function assertCatalogRejected(t, tools, reason) {
+  const ship = await localShip(t, { tools });
+  await assert.rejects(checkAlignment(ship.config, cookie), reason);
+  assert.deepEqual(ship.calls, ["tools/list"]);
+}
+
 test("a complete catalog cannot hide an unlisted stale Seer tool", async (t) => {
   const tools = catalog();
   tools.push({ name: "seer/legacy-provider-status", inputSchema: { type: "object", properties: {} } });
-  const ship = await localShip(t, { tools });
-  await assert.rejects(checkAlignment(ship.config, cookie), /unknown Seer tools/);
-  assert.deepEqual(ship.calls, ["tools/list"]);
+  await assertCatalogRejected(t, tools, /unknown Seer tools/);
 });
 
 test("any surviving schema-2 worker or pairing tool fails the catalogue by name", async (t) => {
@@ -229,18 +233,14 @@ test("any surviving schema-2 worker or pairing tool fails the catalogue by name"
     await t.test(name, async (t) => {
       const tools = catalog();
       tools.push({ name, inputSchema: { type: "object", properties: {}, required: [] } });
-      const ship = await localShip(t, { tools });
-      await assert.rejects(checkAlignment(ship.config, cookie), /retired schema-2 tools still advertised/);
-      assert.deepEqual(ship.calls, ["tools/list"]);
+      await assertCatalogRejected(t, tools, /retired schema-2 tools still advertised/);
     });
   }
 });
 
 test("planner tools alone cannot certify the full Seer namespace", async (t) => {
   const tools = catalog().filter((tool) => plannerTools.includes(tool.name));
-  const ship = await localShip(t, { tools });
-  await assert.rejects(checkAlignment(ship.config, cookie), /Seer tools missing/);
-  assert.deepEqual(ship.calls, ["tools/list"]);
+  await assertCatalogRejected(t, tools, /Seer tools missing/);
 });
 
 test("descriptions, catalog and schema ordering, and unrelated MCP tools do not cause drift", async (t) => {
@@ -286,9 +286,7 @@ test("unchanged envelopes cannot hide action-specific schema drift", async (t) =
     await t.test(defect, async (t) => {
       const tools = catalog();
       alterSchema(tools.find((tool) => tool.name === name).inputSchema);
-      const ship = await localShip(t, { tools });
-      await assert.rejects(checkAlignment(ship.config, cookie), /input schema differs/);
-      assert.deepEqual(ship.calls, ["tools/list"]);
+      await assertCatalogRejected(t, tools, /input schema differs/);
     });
   }
 });
@@ -300,9 +298,7 @@ test("mutation definitions cannot omit the schema and operation envelope", async
         const tools = catalog();
         const schema = tools.find((tool) => tool.name === name).inputSchema;
         schema.required = schema.required.filter((name) => name !== field);
-        const ship = await localShip(t, { tools });
-        await assert.rejects(checkAlignment(ship.config, cookie));
-        assert.deepEqual(ship.calls, ["tools/list"]);
+        await assertCatalogRejected(t, tools);
       });
     }
   }
@@ -311,9 +307,7 @@ test("mutation definitions cannot omit the schema and operation envelope", async
 test("read definitions must advertise a numeric schema envelope, not only current tool names", async (t) => {
   const tools = catalog();
   tools.find((tool) => tool.name === "seer/agent-context").inputSchema.properties.schema_version.type = "string";
-  const ship = await localShip(t, { tools });
-  await assert.rejects(checkAlignment(ship.config, cookie));
-  assert.deepEqual(ship.calls, ["tools/list"]);
+  await assertCatalogRejected(t, tools);
 });
 
 test("operator routes must match the browser controls even with a valid planner list", async (t) => {
