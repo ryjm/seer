@@ -573,25 +573,9 @@
         (lookup-artifacts:memory scope objective provider limit max-bytes content snapshot contexts.state evidence.state versions.operating.state learning.state)
       ``json+!>(result)
         [%x %agent-context ~]
-      ``json+!>(agent-context:sc)
+      ``json+!>((read-page:sc `orientation-query:sc))
         [%x %agent-read @ ~]
-      =/  query  (decode-read:reader i.t.t.path)
-      =/  request=agent-read
-        ?~  query
-          %*  .  *agent-read
-            kind        %orientation
-            projection  %metadata
-            limit       20
-            max-bytes   32.768
-          ==
-        u.query
-      =/  read-core
-        (agent-reader:reader our.bol now.bol observation-view:sc operating.state request)
-      =/  result
-        ?~  query
-          (error:read-core 'invalid-query')
-        page.read-core
-      ``json+!>(result)
+      ``json+!>((read-page:sc (decode-read:reader i.t.t.path)))
         [%x ?(%entity-version %work) @ @ @ @ ~]
       =/  key=entity-key
         %-  need
@@ -708,17 +692,21 @@
   ^-  login-request
   req(pasted-code '', device-id '', verifier '', nonce '')
 ::
-++  agent-context
+++  orientation-query
+  %*  .  *agent-read
+    kind        %orientation
+    projection  %metadata
+    limit       20
+    max-bytes   32.768
+  ==
+::
+++  read-page
+  |=  query=(unit agent-read)
   ^-  json
-  =/  query=agent-read
-    %*  .  *agent-read
-      kind        %orientation
-      projection  %metadata
-      limit       20
-      max-bytes   32.768
-    ==
+  =/  request  ?~(query orientation-query u.query)
   =/  read-core
-    (agent-reader:reader our.bol now.bol observation-view operating.state query)
+    (agent-reader:reader our.bol now.bol observation-view operating.state request)
+  ?~  query  (error:read-core 'invalid-query')
   page.read-core
 ::
 ++  emit
