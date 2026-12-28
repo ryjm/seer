@@ -619,18 +619,7 @@
         [%x %all ~]
       ``noun+!>(stacks.state)
         [%x %ai-state ~]
-      =/  snapshot=ai-state
-        :*  stacks.state
-            captures.state
-            provenance.state
-            questions.state
-            models.state
-            changes.state
-            contexts.state
-            evidence.state
-            learning.state
-        ==
-      ``noun+!>(snapshot)
+      ``noun+!>(ai-data:sc)
         [%x %logins ~]
       ``noun+!>(redacted-logins:sc)
         [%x %stack-subs ~]
@@ -659,22 +648,22 @@
 ::
 ++  this  .
 ::
+++  ai-data
+  ^-  ai-state
+  :*  stacks.state
+      captures.state
+      provenance.state
+      questions.state
+      models.state
+      changes.state
+      contexts.state
+      evidence.state
+      learning.state
+  ==
+::
 ++  observation-view
   ^-  agent-view
-  :*  :*  stacks.state
-          captures.state
-          provenance.state
-          questions.state
-          models.state
-          changes.state
-          contexts.state
-          evidence.state
-          learning.state
-      ==
-      stack-subs.state
-      logins.state
-      account-views
-  ==
+  [ai-data stack-subs.state logins.state account-views]
 ::
 ++  account-views
   ^-  (map ai-provider account-view)
