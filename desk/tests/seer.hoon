@@ -11,10 +11,12 @@
 /+  *test, *seer, effects=seer-effects, net=seer-net, oa=seer-oauth, ev=seer-evidence
 /=  seer-agent  /app/seer
 /=  index  /app/seer/index
+/=  stream  /tests/seer-net
+/=  tokens  /tests/seer-oauth
 /*  tool-catalog  %txt  /tests/fixtures/tool-catalog/txt
 |%
-++  fixed-now  ~2026.9.2
-++  in-one-hour  (add fixed-now ~h1)
+++  fixed-now  fixed-now:tokens
+++  in-one-hour  in-one-hour:tokens
 ++  bol
   ^-  bowl:gall
   %*  .  *bowl:gall
@@ -280,63 +282,22 @@
   |=  [slug=@t label=@t]
   ^-  @t
   (en:json:html (pairs:enjs:format ~[['data' a+~[(pairs:enjs:format ~[['id' s+slug] ['display_name' s+label]])]]]))
-++  sse-body
-  |=  events=(list json)
+++  codex-stream
+  |=  [text=@t input=@ud output=@ud]
   ^-  @t
-  %+  rap  3
-  %+  turn  events
-  |=(event=json (rap 3 'data: ' (en:json:html event) '\0a\0a' ~))
-++  codex-message
-  |=  text=@t
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['type' s+'response.output_item.done']
-      ['item' (pairs:enjs:format ~[['type' s+'message'] ['content' a+~[(pairs:enjs:format ~[['type' s+'output_text'] ['text' s+text]])]]])]
-  ==
-++  codex-completed
-  |=  [input=@ud output=@ud]
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['type' s+'response.completed']
-      :-  'response'
-      (pairs:enjs:format ~[['usage' (pairs:enjs:format ~[['input_tokens' (numb:enjs:format input)] ['output_tokens' (numb:enjs:format output)]])]])
-  ==
-::  +codex-answer: a complete responses-api stream carrying one answer
-::
+  (sse:stream ~[(message-item:stream ~[text]) (completed-event:stream input output)])
 ++  codex-answer
   |=  [answer=@t input=@ud output=@ud]
   ^-  @t
   =/  text  (en:json:html (pairs:enjs:format ~[['answer' s+answer] ['citations' a+~]]))
-  (sse-body ~[(codex-message text) (codex-completed input output)])
-++  jwt
-  |=  claims=json
-  ^-  @t
-  =/  segment  |=(text=@t (base64url:oa (met 3 text) text))
-  (rap 3 (segment '{"alg":"none","typ":"JWT"}') '.' (segment (en:json:html claims)) '.' 'sig' ~)
-++  epoch-seconds
-  |=  at=@da
-  ^-  @ud
-  (div (sub at ~1970.1.1) ~s1)
-++  codex-access-token
-  %-  jwt
-  %-  pairs:enjs:format
-  :~  ['exp' (numb:enjs:format (epoch-seconds in-one-hour))]
-      ['https://api.openai.com/auth' (pairs:enjs:format ~[['chatgpt_account_id' s+'acct-1']])]
-  ==
-++  codex-id-token
-  %-  jwt
-  %-  pairs:enjs:format
-  :~  ['exp' (numb:enjs:format (epoch-seconds in-one-hour))]
-      ['email' s+'person@example.com']
-      ['https://api.openai.com/auth' (pairs:enjs:format ~[['chatgpt_account_id' s+'acct-1']])]
-  ==
+  (codex-stream text input output)
 ++  codex-token-body
   ^-  @t
   %-  en:json:html
   %-  pairs:enjs:format
-  :~  ['access_token' s+codex-access-token]
+  :~  ['access_token' s+account-jwt:tokens]
       ['refresh_token' s+'codex-refresh-1']
-      ['id_token' s+codex-id-token]
+      ['id_token' s+id-jwt:tokens]
       ['token_type' s+'Bearer']
   ==
 ++  claude-token-body
@@ -523,7 +484,6 @@
   =.  operating.cur  operating.cur(revision 21, catalog-revision 22, next-incarnation 23)
   =/  restored  (on-load:ag !>((save-v2 cur predictions.cur)))
   =/  after  (saved +.restored)
-  =/  kept  operating.after
   ;:  weld
     (expect-eq !>(%.y) !>(?=(^ predictions.cur)))
     %+  expect-eq
@@ -532,15 +492,6 @@
     (expect-eq !>(%.y) !>(?=(^ review-log.cur)))
     (expect-eq !>(%.y) !>(?=(^ receipts.operating.cur)))
     (expect-eq !>(`fixed-now) !>((~(get by pending-show.after) (card-in %c2))))
-    (expect-eq !>(`rwkv-store`~) !>(rwkv-blobs.after))
-    (expect-eq !>(`@ud`21) !>(revision.kept))
-    (expect-eq !>(`@ud`22) !>(catalog-revision.kept))
-    (expect-eq !>(`@ud`23) !>(next-incarnation.kept))
-    (expect-eq !>(epoch.operating.cur) !>(epoch.kept))
-    (expect-eq !>(receipts.operating.cur) !>(receipts.kept))
-    (expect-eq !>(receipt-count.operating.cur) !>(receipt-count.kept))
-    (expect-eq !>(versions.operating.cur) !>(versions.kept))
-    (expect-eq !>(jobs.operating.cur) !>(jobs.kept))
     (expect-eq !>(cur(rwkv-blobs ~)) !>(after))
   ==
 ::
@@ -3356,8 +3307,8 @@
   ;:  weld
     (expect-eq !>(rejected) !>((replace %codex %api-key 'sk-ant-api03-test-key')))
     (expect-eq !>(rejected) !>((replace %claude %api-key 'sk-test-codex-key')))
-    (expect-eq !>(rejected) !>((replace %claude %oauth codex-access-token)))
-    (expect-eq !>(['ok' 'replacement' 1 1]) !>((replace %codex %oauth codex-access-token)))
+    (expect-eq !>(rejected) !>((replace %claude %oauth account-jwt:tokens)))
+    (expect-eq !>(['ok' 'replacement' 1 1]) !>((replace %codex %oauth account-jwt:tokens)))
   ==
 ::
 ::  A signed-in provider starts queued work as the ship's own request.
@@ -3515,7 +3466,7 @@
   ^-  tang
   =/  core  rwkv-deck
   =^  cards  core
-    (run core [%import-account %codex %oauth codex-access-token 'refresh' 'acct-1' `in-one-hour ''])
+    (run core [%import-account %codex %oauth account-jwt:tokens 'refresh' 'acct-1' `in-one-hour ''])
   =/  wire  (need (wire-headed cards %seer-catalog))
   =/  catalog  (need (request-on cards wire))
   =/  listing
@@ -3744,7 +3695,7 @@
     (run core [%ask-card %q1 ~zod %s1 %c2 %edit profile 'Revise' ~ 65.536 32.768])
   =/  wire  (need (wire-headed cards %seer-request))
   =/  text  '{"title":"New","front":"Question","back":"Answer","answer":"Revised","citations":[]}'
-  =/  body  (sse-body ~[(codex-message text) (codex-completed 10 5)])
+  =/  body  (codex-stream text 10 5)
   =/  deliver
     |=  pending=agent:gall
     =/  done  +:(on-arvo:pending wire (finished 200 ~ body))
@@ -3777,15 +3728,15 @@
   =/  second  (~(got by questions:(peek-ai core)) %q1)
   ::  Without a valid answer, missing text alone would reject the reply.
   =/  tool-call
-    %-  sse-body
+    %-  sse:stream
     :~  (pairs:enjs:format ~[['type' s+'response.output_item.done'] ['item' (pairs:enjs:format ~[['type' s+'function_call']])]])
-        (codex-message '{"answer":"yes","citations":[]}')
-        (codex-completed 1 1)
+        (message-item:stream ~['{"answer":"yes","citations":[]}'])
+        (completed-event:stream 1 1)
     ==
   =^  ignored  core  (on-arvo:core (request-wire %question %q1 2) (finished 200 ~ tool-call))
   =/  tooled  [(status-of core) (reason-of core)]
   =^  retry-two  core  (run core [%retry-card-question %q1])
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 3) (finished 200 ~ (sse-body ~[(codex-message 'plain prose') (codex-completed 1 1)])))
+  =^  ignored  core  (on-arvo:core (request-wire %question %q1 3) (finished 200 ~ (codex-stream 'plain prose' 1 1)))
   =/  prose  [(status-of core) (reason-of core)]
   =^  retry-three  core  (run core [%retry-card-question %q1])
   =^  ignored  core  (on-arvo:core (request-wire %question %q1 4) (finished 503 ~ 'down'))
@@ -4360,8 +4311,8 @@
     (expect-eq !>(%.n) !>(renewing.account))
     (expect-eq !>(codex-catalog-oauth:net) !>(url.catalog-request))
     (expect-eq !>(`'acct-1') !>((header:net header-list.catalog-request 'chatgpt-account-id')))
-    (expect-eq !>(`(cat 3 'Bearer ' codex-access-token)) !>((header:net header-list.catalog-request 'authorization')))
-    (expect-eq !>(~) !>((find (trip codex-access-token) context)))
+    (expect-eq !>(`(cat 3 'Bearer ' account-jwt:tokens)) !>((header:net header-list.catalog-request 'authorization')))
+    (expect-eq !>(~) !>((find (trip account-jwt:tokens) context)))
     (expect-eq !>(~) !>((find "codex-refresh-1" context)))
     (expect-eq !>(~) !>((peek-accounts signed-out)))
     (expect-eq !>(`(list @t)`~) !>((form-values signed-out-page "login-id")))
@@ -5010,7 +4961,7 @@
   |=  [core=agent:gall summary=@t ops=(list json)]
   ^-  agent:gall
   =/  text  (en:json:html (pairs:enjs:format ~[['summary' s+summary] ['operations' a+ops] ['citations' a+~]]))
-  =/  body  (sse-body ~[(codex-message text) (codex-completed 10 5)])
+  =/  body  (codex-stream text 10 5)
   +:(on-arvo:core (request-wire %change %plan 1) (finished 200 ~ body))
 ::
 ++  test-provider-card-plan-approval
@@ -5060,7 +5011,7 @@
           '},{"kind":"delete-card","stack_id":"s1","card_id":"b","original_title":"B","original_front":"","original_back":"back"},'
           '{"kind":"queue-card","stack_id":"s1","card_id":"c","original_title":"C","original_front":" ","original_back":""}],"citations":[]}'
       ==
-    =/  body  (sse-body ~[(codex-message text) (codex-completed 10 5)])
+    =/  body  (codex-stream text 10 5)
     +:(on-arvo:core (request-wire %change %plan 1) (finished 200 ~ body))
   =/  rejected
     |=  extra=@t
