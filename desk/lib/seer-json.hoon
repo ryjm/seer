@@ -21,7 +21,7 @@
         stack+s+stack.del
         item+s+name.data.del
     ==
-      %add-stack
+      ?(%add-stack %update-stack)
     %+  frond  (scot %p who.del)
     %+  frond  name.data.del
     (total-build-to-json data.del)
@@ -30,13 +30,7 @@
     :~  who+s+(scot %p who.del)
         stack+s+stack.del
     ==
-      %delete-item
-    %-  pairs
-    :~  who+s+(scot %p who.del)
-        stack+s+stack.del
-        item+s+item.del
-    ==
-      %delete-review-item
+      ?(%delete-item %delete-review-item %read)
     %-  pairs
     :~  who+s+(scot %p who.del)
         stack+s+stack.del
@@ -47,16 +41,6 @@
     %+  turn
       ~(tap in +.del)
     review-to-json
-      %update-stack
-    %+  frond  (scot %p who.del)
-    %+  frond  name.data.del
-    (total-build-to-json data.del)
-      %read
-    %-  pairs
-    :~  who+s+(scot %p who.del)
-        stack+s+stack.del
-        item+s+item.del
-    ==
   ==
 ::
 ++  json-to-command
@@ -109,14 +93,14 @@
         unsubscribe+unsubscribe
     ::
         read+read
-        update-review+update-review
+        update-review+optional-map
     ==
   ::
   ++  new-stack
     %-  ot
     :~  name+so
         title+so
-        items+item
+        items+optional-map
     ==
   ::
   ::  Older clients omit the sigil on these fields.
@@ -201,30 +185,12 @@
     ==
   ::
   ++  perm-config
-    %-  ot
-    :~  :-  %read
-        %-  ot
-        :~  mod+(su ;~(pose (jest %black) (jest %white)))
-            who+whoms
-        ==
-        :-  %write
-        %-  ot
-        :~  mod+(su ;~(pose (jest %black) (jest %white)))
-            who+whoms
-        ==
-    ==
+    =/  rule  (ot ~[mod+(su ;~(pose (jest %black) (jest %white))) who+whoms])
+    (ot ~[read+rule write+rule])
   ::
-  ++  item
+  ++  optional-map
     |=  jon=json
-    ~!  jon+jon
-    ?~  jon
-      ~
-    ((om same) jon)
-  ::
-  ++  update-review
-    |=  jon=json
-    ?~  jon
-      ~
+    ?~  jon  ~
     ((om same) jon)
   ::
   ++  whoms
@@ -285,20 +251,6 @@
   |=  a=tank
   (wash [0 80] a)
 ::
-++  string-to-symbol
-  |=  tap=tape
-  ^-  @tas
-  %-  crip
-  %+  turn  tap
-  |=  a=@
-  ?:  ?|  &((gte a 'a') (lte a 'z'))
-          &((gte a '0') (lte a '9'))
-      ==
-    a
-  ?:  &((gte a 'A') (lte a 'Z'))
-    (add 32 a)
-  '-'
-::
 ++  item-to-json
   |=  =item
   ^-  json
@@ -329,12 +281,7 @@
   |=  stack=stack
   ^-  json
   :-  %o
-  %+  roll  ~(tap in ~(key by items.stack))
-  |=  [item-name=@tas out=(map @t json)]
-  =/  =item  (~(got by items.stack) item-name)
-  %+  ~(put by out)
-    item-name
-  (status-to-json learn.item)
+  (~(run by items.stack) |=(it=item (status-to-json learn.it)))
 ::
 ++  total-build-to-json
   |=  stack=stack
@@ -350,20 +297,8 @@
     [%s (rsh [3 1] (scot %p who))]
   %-  pairs:enjs:format
   :~  info+(stack-build-to-json info.stack)
-      ::
-      :+  %review-items  %o
-      %+  roll  ~(tap in ~(key by review-items.stack))
-      |=  [item=@tas out=(map @t json)]
-      =/  item-build  (~(got by review-items.stack) item)
-      %+  ~(put by out)  item
-      (item-to-json item-build)
-      :+  %items  %o
-      %+  roll  ~(tap in ~(key by items.stack))
-      |=  [item=@tas out=(map @t json)]
-      =/  item-build  (~(got by items.stack) item)
-      %+  ~(put by out)  item
-      (item-to-json item-build)
-      ::
+      [%review-items %o (~(run by review-items.stack) item-to-json)]
+      [%items %o (~(run by items.stack) item-to-json)]
       :-  %contributors
       %-  pairs:enjs:format
       :~  mod+s+mod.contributors.stack
@@ -397,27 +332,19 @@
       front+s+front.content
       back+s+back.content
       num-comments+(numb ~(wyt by comments.content))
-      comments+(comments-page comments.content 0 50)
+      comments+(comments-page comments.content)
       read+b+read.content
       pending+b+pending.content
   ==
 ::
 ++  comments-page
-  |=  [comments=(map @da comment) start=@ud end=@ud]
+  |=  comments=(map @da comment)
   ^-  json
   =/  coms=(list [@da comment])
     %+  sort  ~(tap by comments)
     |=  [[d1=@da comment] [d2=@da comment]]
     (gte d1 d2)
-  %-  comments-list-json
-  (scag end (slag start coms))
-::
-++  comments-list-json
-  |=  comments=(list [@da comment])
-  ^-  json
-  =,  enjs:format
-  :-  %a
-  (turn comments comment-json)
+  [%a (turn (scag 50 coms) comment-json)]
 ::
 ++  comment-json
   |=  [date=@da com=comment]

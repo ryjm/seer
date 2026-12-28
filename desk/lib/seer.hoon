@@ -513,25 +513,31 @@
 ++  work-key
   |=  [our=@p act=action]
   ^-  (unit entity-key)
-  ?+  act  ~
-    [?(%ask-card %answer-card-question %apply-card-edit %fail-card-question) *]
-      `[%question our %root id.act]
-    [?(%retry-card-question %delete-card-question) *]
-      `[%question our %root id.act]
-    [?(%request-change %propose-change %finish-change %fail-change %apply-change) *]
-      `[%change our %root id.act]
-    [?(%start-change %reject-change %retry-change %delete-change) *]
-      `[%change our %root id.act]
-    [?(%add-context-source %set-context-egress %rename-context-source %finish-context-source %fail-context-source) *]
-      `[%context our %root id.act]
-    [?(%remove-context-source %retry-context-source %refresh-context-source) *]
-      `[%context our %root id.act]
-    [?(%request-login %post-login-challenge %submit-login-code %finish-login %fail-login) *]
-      `[%login our %root id.act]
-    [?(%retry-login %cancel-login) *]
-      `[%login our %root id.act]
-    [?(%dispatch-work %cancel-work) *]
-      `work.act
+  ::  A root action carries either the ID alone or a tuple headed by it.
+  =/  root-key
+    |=  [kind=entity-kind args=$@(@tas [@tas *])]
+    ^-  (unit entity-key)
+    `[kind our %root ?@(args args -.args)]
+  ?+  -.act  ~
+      $?  %ask-card  %answer-card-question  %apply-card-edit
+          %fail-card-question  %retry-card-question  %delete-card-question
+      ==
+    (root-key %question +.act)
+      $?  %request-change  %propose-change  %finish-change  %fail-change  %apply-change
+          %start-change  %reject-change  %retry-change  %delete-change
+      ==
+    (root-key %change +.act)
+      $?  %add-context-source  %set-context-egress  %rename-context-source
+          %finish-context-source  %fail-context-source  %remove-context-source
+          %retry-context-source  %refresh-context-source
+      ==
+    (root-key %context +.act)
+      $?  %request-login  %post-login-challenge  %submit-login-code
+          %finish-login  %fail-login  %retry-login  %cancel-login
+      ==
+    (root-key %login +.act)
+      ?(%dispatch-work %cancel-work)
+    `work.act
   ==
 ::
 ::  System actions are the ship's own transitions from its outbound
@@ -896,8 +902,6 @@
     ^-  agent-state
     =/  previous  (~(get by contexts.data.before) id.key)
     =/  current  (~(get by contexts.data.after) id.key)
-    =/  old-summary  (agent-read-summary-at owner key before)
-    =/  new-summary  (agent-read-summary-at owner key after)
     =/  scopes=(set context-scope)  ~
     =?  scopes  ?=(^ previous)  (~(put in scopes) scope.u.previous)
     =?  scopes  ?=(^ current)  (~(put in scopes) scope.u.current)
@@ -905,22 +909,15 @@
     |-
     ?~  rows  next-control
     =/  scope  i.rows
-    =/  old
-      ?~(previous ~ ?:(=(scope scope.u.previous) old-summary ~))
-    =/  new
-      ?~(current ~ ?:(=(scope scope.u.current) new-summary ~))
+    =/  was-member  ?&(?=(^ previous) =(scope scope.u.previous))
+    =/  is-member   ?&(?=(^ current) =(scope scope.u.current))
     =/  idx  (fall (~(get by context-index.next-control) scope) *agent-read-index)
     =.  idx
       %=  idx
         revision    revision.next-control
         updated-at  now
-        total       (add (sub total.idx ?~(old 0 1)) ?~(new 0 1))
-        queued      (add (sub queued.idx ?~(old 0 ?:(queued.u.old 1 0))) ?~(new 0 ?:(queued.u.new 1 0)))
-        evidence-gaps
-          (add (sub evidence-gaps.idx ?~(old 0 ?:(evidence-gap.u.old 1 0))) ?~(new 0 ?:(evidence-gap.u.new 1 0)))
-        keys
-          ?~  new  (~(del in keys.idx) key)
-          (~(put in keys.idx) key)
+        total       (add (sub total.idx ?:(was-member 1 0)) ?:(is-member 1 0))
+        keys        ?:(is-member (~(put in keys.idx) key) (~(del in keys.idx) key))
       ==
     =.  context-index.next-control
       (~(put by context-index.next-control) scope idx)
@@ -1124,15 +1121,12 @@
     (card:tracker owner.act stak.act item.act)
       %review-stack
     (whole-stack:tracker who.act stak.act)
-      %begin-capture
+      ?(%begin-capture %prepare-capture)
     (one:tracker [%capture owner %root id.act])
-      %prepare-capture
-    (one:tracker [%capture owner %root id.act])
-      %stage-card
+      ?(%stage-card %reject-proposal)
     =.  control.tracker  (one:tracker [%capture owner %root capture.act])
     (touch-proposal:tracker capture.act proposal.act)
       %approve-proposal
-    ::  The nested new-item runs before approval attaches provenance.
     =.  control.tracker  (one:tracker [%capture owner %root capture.act])
     =.  control.tracker  (touch-proposal:tracker capture.act proposal.act)
     =/  key=entity-key  [%proposal owner capture.act proposal.act]
@@ -1146,60 +1140,28 @@
       control.tracker(jobs (~(put by jobs.control.tracker) key settled))
     =/  draft  (need ((soft proposal) u.body.old))
     (card:tracker owner stack.draft card.draft)
-      %reject-proposal
-    =.  control.tracker  (one:tracker [%capture owner %root capture.act])
-    (touch-proposal:tracker capture.act proposal.act)
-      %discard-capture
+      ?(%discard-capture %delete-capture)
     (whole-capture:tracker capture.act)
-      %delete-capture
-    (whole-capture:tracker capture.act)
-      %add-context-source
-    (one:tracker [%context owner %root id.act])
-      %set-context-egress
-    (one:tracker [%context owner %root id.act])
-      %rename-context-source
-    (one:tracker [%context owner %root id.act])
+    ::  For %apply-card-edit the nested edit-item owns the card and
+    ::  parent-stack revisions. Only the question remains to track.
+      $?  %add-context-source  %set-context-egress  %rename-context-source
+          %remove-context-source  %finish-context-source  %fail-context-source
+          %retry-context-source  %refresh-context-source
+          %ask-card  %answer-card-question  %apply-card-edit
+          %fail-card-question  %retry-card-question  %delete-card-question
+          %request-change  %start-change  %propose-change  %finish-change
+          %fail-change  %reject-change  %retry-change  %delete-change
+          %post-login-challenge  %submit-login-code  %finish-login  %fail-login  %retry-login
+          %dispatch-work
+      ==
+    (one:tracker (need (work-key owner act)))
       %archive-orphan-contexts
     =/  rows  ~(tap by contexts.data.before)
     |-
     ?~  rows  control.tracker
     =.  control.tracker  (one:tracker [%context owner %root p.i.rows])
     $(rows t.rows)
-      %remove-context-source
-    (one:tracker [%context owner %root id.act])
-      %finish-context-source
-    (one:tracker [%context owner %root id.act])
-      %fail-context-source
-    (one:tracker [%context owner %root id.act])
-      %retry-context-source
-    (one:tracker [%context owner %root id.act])
-      %refresh-context-source
-    (one:tracker [%context owner %root id.act])
-      %ask-card
-    (one:tracker [%question owner %root id.act])
-      %answer-card-question
-    (one:tracker [%question owner %root id.act])
-      %apply-card-edit
-    ::  The nested edit-item owns the card and parent-stack revisions.
-    (one:tracker [%question owner %root id.act])
-      %fail-card-question
-    (one:tracker [%question owner %root id.act])
-      %retry-card-question
-    (one:tracker [%question owner %root id.act])
-      %delete-card-question
-    (one:tracker [%question owner %root id.act])
-      %request-change
-    (one:tracker [%change owner %root id.act])
-      %start-change
-    (one:tracker [%change owner %root id.act])
-      %propose-change
-    (one:tracker [%change owner %root id.act])
-      %finish-change
-    (one:tracker [%change owner %root id.act])
-      %fail-change
-    (one:tracker [%change owner %root id.act])
       %apply-change
-    ::  Each nested operation is stamped individually, including A->B->A.
     ::  Cards the plan created are stamped again so their attached plan
     ::  provenance is part of the observed revision.
     =.  control.tracker  (one:tracker [%change owner %root id.act])
@@ -1211,12 +1173,6 @@
     =?  control.tracker  =(%create-card kind.i.ops)
       (card:tracker owner stack.i.ops card.i.ops)
     $(ops t.ops)
-      %reject-change
-    (one:tracker [%change owner %root id.act])
-      %retry-change
-    (one:tracker [%change owner %root id.act])
-      %delete-change
-    (one:tracker [%change owner %root id.act])
       %request-login
     ::  This operation replaces a request and removes its provider's
     ::  settled requests. A reused request ID is a new incarnation.
@@ -1238,16 +1194,6 @@
       (one:deletion [%login owner %root id.act])
     =.  logins.before.tracker  (~(del by logins.before) id.act)
     (one:tracker [%login owner %root id.act])
-      %post-login-challenge
-    (one:tracker [%login owner %root id.act])
-      %submit-login-code
-    (one:tracker [%login owner %root id.act])
-      %finish-login
-    (one:tracker [%login owner %root id.act])
-      %fail-login
-    (one:tracker [%login owner %root id.act])
-      %retry-login
-    (one:tracker [%login owner %root id.act])
       %cancel-login
     =.  control.tracker  (one:tracker [%login owner %root id.act])
     =/  prev  (~(get by logins.before) id.act)
@@ -1259,8 +1205,6 @@
     ?~  next  control.tracker
     =/  cancelled  u.job(execution %cancelled, updated-at now)
     control.tracker(jobs (~(put by jobs.control.tracker) key cancelled))
-      %dispatch-work
-    (one:tracker work.act)
       %import
     (whole-stack:tracker who.act stack.act)
       %replace-assistant-models
@@ -1273,21 +1217,12 @@
     ::  These actions either emit requests, change untracked configuration,
     ::  or account state that no read index describes; import-file emits a
     ::  later new-stack.
-      %update-review           control
-      %set-rwkv-config         control
-      %rwkv-predictions        control
-      %import-file             control
-      %share-clay-context      control
-      %unshare-clay-context    control
-      %fetch-remote-manifest   control
-      %cancel-work             control
-      %import-account          control
-      %rotate-account          control
-      %fail-renewal            control
-      %clear-account           control
-      %refresh-catalog         control
-      %collect-retained        control
-      %retire-operation-epoch  control
+      $?  %update-review  %set-rwkv-config  %rwkv-predictions  %import-file
+          %share-clay-context  %unshare-clay-context  %fetch-remote-manifest
+          %cancel-work  %import-account  %rotate-account  %fail-renewal
+          %clear-account  %refresh-catalog  %collect-retained  %retire-operation-epoch
+      ==
+    control
       %purge-evidence
     =/  context-rows  ~(key by contexts.data.before)
     =/  question-rows  ~(key by questions.data.before)

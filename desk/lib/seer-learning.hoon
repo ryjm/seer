@@ -1,5 +1,5 @@
 /-  *seer
-/+  ev=seer-evidence, effects=seer-effects
+/+  seer, ev=seer-evidence, effects=seer-effects
 |%
 ::  Exact editorial identity, not semantic similarity. Only CRLF and the
 ::  existing serialized front matter are removed; code whitespace survives.
@@ -17,9 +17,8 @@
   =/  out=tape  ~
   |-
   ?~  chars  (crip (flop out))
-  ?:  ?&(=(13 i.chars) ?=(^ t.chars))
-    ?:  =(10 i.t.chars)  $(chars t.chars)
-    $(chars t.chars, out [i.chars out])
+  ?:  ?&(=(13 i.chars) ?=(^ t.chars) =(10 i.t.chars))
+    $(chars t.chars)
   $(chars t.chars, out [i.chars out])
 ::
 ++  card-body
@@ -481,16 +480,6 @@
   ?^  (validate-citations:ev packet citations.u.artifact evidence)  ~
   artifact
 ::
-++  citation-json
-  |=  citation=evidence-citation
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['snapshot_ref' s+(scot %ux snapshot.citation)]
-      ['start' (numb:enjs:format start.citation)]
-      ['end' (numb:enjs:format end.citation)]
-      ['quote' s+quote.citation]
-  ==
-::
 ++  artifact-body-json
   |=  artifact=learning-artifact
   ^-  json
@@ -498,7 +487,7 @@
   :~  ['objective' s+objective.artifact]
       ['text' s+text.artifact]
       ['reason' ?~(reason.artifact ~ s+u.reason.artifact)]
-      ['citations' a+(turn citations.artifact citation-json)]
+      ['citations' (citations-json:seer citations.artifact)]
       :-  'draft'
       ?~  draft.artifact  ~
       =/  draft  u.draft.artifact

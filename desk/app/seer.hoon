@@ -1,4 +1,4 @@
-/-  mcp, seer-types=seer
+/-  seer-types=seer
 /+  *server, *seer, *seer-json, *seer-mcp, reader=seer-read, ev=seer-evidence, effects=seer-effects, memory=seer-learning, oa=seer-oauth, net=seer-net, form=seer-form, default-agent, agentio
 /=  index  /app/seer/index
 /*  seer-tile  %png  /lib/web/seer-tile/png
@@ -412,19 +412,11 @@
         [~ state]
           [%eyre ~]
         [~ state]
-          [%view-bind ~]
-        [~ state]
-          [%review-schedule @ ~]
-        (wake:sc wire)
           [%review-schedule @ @ @ ~]
         (wake:sc wire)
           [%rwkv-expiry @ ~]
         ?.  ?=([%behn %wake ~] sign-arvo)  [~ state]
         (expire-predictions:sc i.t.wire)
-          [%import @ @ ~]
-        (peer-stack:sc i.t.t.wire)
-          [%read %paths ~]
-        [~ state]
           [%shared-timeout @ @ ~]
         =/  source  (~(get by contexts.state) i.t.wire)
         ?~  source  [~ state]
@@ -600,17 +592,13 @@
           (error:read-core 'invalid-query')
         page.read-core
       ``json+!>(result)
-        [%x %entity-version @ @ @ @ ~]
+        [%x ?(%entity-version %work) @ @ @ @ ~]
       =/  key=entity-key
         %-  need
         %-  (soft entity-key)
         [(slav %tas i.t.t.path) (slav %p i.t.t.t.path) (@tas i.t.t.t.t.path) (@tas i.t.t.t.t.t.path)]
-      ``noun+!>((~(get by versions.operating.state) key))
-        [%x %work @ @ @ @ ~]
-      =/  key=entity-key
-        %-  need
-        %-  (soft entity-key)
-        [(slav %tas i.t.t.path) (slav %p i.t.t.t.path) (@tas i.t.t.t.t.path) (@tas i.t.t.t.t.t.path)]
+      ?:  =(%entity-version i.t.path)
+        ``noun+!>((~(get by versions.operating.state) key))
       ``noun+!>((~(get by jobs.operating.state) key))
         [%x %context-source @ ~]
       ``noun+!>((~(get by contexts.state) (@tas i.t.t.path)))
@@ -680,15 +668,12 @@
         stak=stack
         system-authorized=$~(%.n ?)
         operator-authorized=$~(%.n ?)
-        acting-operation=@t
-        acting-epoch=@da
         form-fields=(map @t @t)
         answer-fence=(unit @t)
         htmx-request=$~(%.n ?)
     ==
 ::
 |_  bol=bowl:gall
-::  +this: self
 ::
 ++  this  .
 ::
@@ -735,7 +720,6 @@
   =/  read-core
     (agent-reader:reader our.bol now.bol observation-view operating.state query)
   page.read-core
-::  +emit: emit a card and set stak
 ::
 ++  emit
   |=  car=card
@@ -798,7 +782,6 @@
     this
   =.  cards  [i.rac cards]
   $(rac t.rac)
-::  +abet: finalize
 ::
 ++  abet
   ^-  (quip card _state)
@@ -827,21 +810,13 @@
     ^+  this
     ?>  ?=(%.y -.info.stack)
     =/  info=stack-info  p.info.stack
-    ?.  (~(has by stack-subs) [owner.info name.stack])
-      %.  [%add-stack owner.info stack]
-      %=    emit-primary
-          stack-subs
-        (~(put by stack-subs.state) [owner.info name.stack] stack)
-      ==
-    ::  a snapshot of a stack we already follow, as the watch after a kick
-    ::  brings, is the publisher's stack now: it replaces our copy, as
-    ::  an %update-stack delta does
-    ::
-    ?:  =(`stack (~(get by stack-subs) [owner.info name.stack]))  this
-    %.  [%update-stack owner.info stack]
-    %=    emit-primary
-        stack-subs
-      (~(put by stack-subs.state) [owner.info name.stack] stack)
+    =/  key  [owner.info name.stack]
+    =/  old  (~(get by stack-subs) key)
+    ::  A snapshot after a kick replaces our copy like an %update-stack.
+    ?:  =(`stack old)  this
+    %.  ?~(old [%add-stack owner.info stack] [%update-stack owner.info stack])
+    %=  emit-primary
+      stack-subs  (~(put by stack-subs.state) key stack)
     ==
   ::
   ++  delete-stack
@@ -1203,7 +1178,7 @@
     (respond-payload eyre-id (json-response:gen (status-to-json learn.u.row)))
       [[[~ %json] [%seer %stacks ~]] ~]
     %+  respond-payload  eyre-id
-    (json-response:gen (state-to-json state))
+    (json-response:gen state-to-json)
   ::  legacy links now land on the repaired ui.
   ::
       [[~ [%seer ~]] ~]
@@ -1376,16 +1351,7 @@
     =/  target  (need ((soft change-target) (form-got fields 'target')))
     =/  model-id  (slav %tas (form-got fields 'model'))
     =/  maybe-profile  (generation-model model-id)
-    ?~  maybe-profile
-      =/  message=@t
-        %+  rap  3
-        :~  'That assistant model is unavailable. Select another '
-            'model before you send the request again.'
-        ==
-      %^    respond-page
-          eyre-id
-        [%inbox ~]
-      `message
+    ?~  maybe-profile  (respond-model-unavailable eyre-id [%inbox ~])
     =/  change-id  (form-id 'change')
     %:  apply-web-action
       eyre-id
@@ -1534,16 +1500,7 @@
       (fall (review-return (form-got fields 'return')) [%stack owner stack-name])
     =/  model-id  (slav %tas (form-got fields 'model'))
     =/  maybe-profile  (generation-model model-id)
-    ?~  maybe-profile
-      =/  message=@t
-        %+  rap  3
-        :~  'That assistant model is unavailable. Select another '
-            'model before you send the request again.'
-        ==
-      %^    respond-page
-          eyre-id
-        target-page
-      `message
+    ?~  maybe-profile  (respond-model-unavailable eyre-id target-page)
     =/  profile=assistant-model  u.maybe-profile
     =/  question-id  (form-id 'q')
     =/  selections  (form-selections fields [%stack owner stack-name `item-name])
@@ -1569,12 +1526,7 @@
     =/  provider  form-provider
     =/  login-id=@tas
       ?:(=(%claude provider) %login-claude %login-codex)
-    =/  target-page=page:index
-      ?:  =('settings' (form-got fields 'return'))
-        [%settings ~]
-      ?:  =('inbox' (form-got fields 'return'))
-        [%inbox ~]
-      [%review ~]
+    =/  target-page  (login-return (form-got fields 'return'))
     %:  apply-web-action
       eyre-id
       [%request-login login-id provider]
@@ -1603,12 +1555,7 @@
       [[~ [%apps %seer %actions %submit-login-code ~]] ~]
     =/  login-id  (slug-reference (form-got fields 'login-id'))
     =/  code      (form-got fields 'code')
-    =/  target-page=page:index
-      ?:  =('settings' (form-got fields 'return'))
-        [%settings ~]
-      ?:  =('inbox' (form-got fields 'return'))
-        [%inbox ~]
-      [%review ~]
+    =/  target-page  (login-return (form-got fields 'return'))
     %:  apply-web-action
       eyre-id
       [%submit-login-code login-id code]
@@ -1618,12 +1565,7 @@
   ::
       [[~ [%apps %seer %actions %cancel-login ~]] ~]
     =/  login-id  (slug-reference (form-got fields 'login-id'))
-    =/  target-page=page:index
-      ?:  =('settings' (form-got fields 'return'))
-        [%settings ~]
-      ?:  =('inbox' (form-got fields 'return'))
-        [%inbox ~]
-      [%review ~]
+    =/  target-page  (login-return (form-got fields 'return'))
     %:  apply-web-action
       eyre-id
       [%cancel-login login-id]
@@ -1633,12 +1575,7 @@
   ::
       [[~ [%apps %seer %actions %retry-login ~]] ~]
     =/  login-id  (slug-reference (form-got fields 'login-id'))
-    =/  target-page=page:index
-      ?:  =('settings' (form-got fields 'return'))
-        [%settings ~]
-      ?:  =('inbox' (form-got fields 'return'))
-        [%inbox ~]
-      [%review ~]
+    =/  target-page  (login-return (form-got fields 'return'))
     %:  apply-web-action
       eyre-id
       [%retry-login login-id]
@@ -1766,6 +1703,13 @@
   ?.  =('review/' (end [3 7] target))  ~
   `[%review `(rsh [3 7] target)]
 ::
+++  login-return
+  |=  target=@t
+  ^-  page:index
+  ?:  =('settings' target)  [%settings ~]
+  ?:  =('inbox' target)  [%inbox ~]
+  [%review ~]
+::
 ++  form-return
   |=  fields=(map @t @t)
   ^-  page:index
@@ -1892,13 +1836,19 @@
     %subscriptions  '/apps/seer/subscriptions'
     %activity       '/apps/seer/activity'
     %settings       '/apps/seer/settings'
-    %stack
-      %-  crip
-      "/apps/seer/stack/{(scow %p owner.page)}/{(trip name.page)}"
-    %stack-browse
-      %-  crip
-      "/apps/seer/stack/{(scow %p owner.page)}/{(trip name.page)}"
+    %stack          (crip (stack-url:index +.page))
+    %stack-browse   (crip (stack-url:index owner.page name.page))
   ==
+::
+++  respond-model-unavailable
+  |=  [eyre-id=@ta page=page:index]
+  ^-  (quip card _state)
+  =/  message=@t
+    %+  rap  3
+    :~  'That assistant model is unavailable. Select another '
+        'model before you send the request again.'
+    ==
+  (respond-page eyre-id page `message)
 ::
 ++  respond-page
   |=  [eyre-id=@ta page=page:index notice=(unit @t)]
@@ -1983,22 +1933,17 @@
   ?.  =(%toil id)  (~(get by models.state) id)
   ?:(toil-ready `toil-model ~)
 ::
+++  same-model
+  |=  [a=assistant-model b=assistant-model]
+  ^-  ?
+  =(a(origin '', registered-at 0) b(origin '', registered-at 0))
+::
 ++  render-page
   |=  [page=page:index notice=(unit @t) reviews=(list review)]
   ^-  simple-payload:http
   =/  picker=(unit picker-data:index)
     ?.  ?=(%stack-browse -.page)  ~
-    ?:  =('' desk.page)  ~
-    =/  dek=(unit @tas)  (slaw %tas desk.page)
-    ?~  dek  ~
-    ?.  (~(has in (silt clay-desks)) u.dek)  ~
-    =/  walked  (walk-clay-desk u.dek)
-    :-  ~
-    :*  %files
-        u.dek
-        total.walked
-        (filter-clay-paths q.page files.walked)
-    ==
+    (clay-picker desk.page q.page)
   =/  desks=(list @tas)
     ?:(?=(?(%stack %stack-browse) -.page) clay-desks ~)
   %-  page-response
@@ -2137,17 +2082,10 @@
 ++  walk-clay-desk
   |=  dek=@tas
   ^-  [total=@ud files=(list path)]
-  =/  base=path  [(scot %p our.bol) dek (scot %da now.bol) ~]
-  =/  all=(each (list path) tang)
-    (mule |.(.^((list path) %ct base)))
-  ?:  ?=(%| -.all)  [0 ~]
-  =/  hits=(list path)
-    %+  skim  p.all
-    |=  pax=path
-    ?&  ?=(^ pax)
-        (~(has in clay-text-marks) (rear `path`pax))
-    ==
-  [(lent hits) (scag 2.000 (sort hits aor))]
+  =/  hits=(each (list path) tang)
+    (mule |.((clay-collection-files dek ~)))
+  ?:  ?=(%| -.hits)  [0 ~]
+  [(lent p.hits) (scag 2.000 p.hits)]
 ::
 ++  subseq-match
   |=  [needle=tape hay=tape]
@@ -2167,6 +2105,15 @@
   |=  pax=path
   (subseq-match needle (cass (spud pax)))
 ::
+++  clay-picker
+  |=  [desk=@t q=@t]
+  ^-  (unit picker-data:index)
+  =/  dek  (slaw %tas desk)
+  ?~  dek  ~
+  ?.  (~(has in (silt clay-desks)) u.dek)  ~
+  =/  walked  (walk-clay-desk u.dek)
+  `[u.dek total.walked (filter-clay-paths q files.walked)]
+::
 ++  respond-clay-browse
   |=  [eyre-id=@ta args=(list [k=@t v=@t])]
   ^-  (quip card _state)
@@ -2174,15 +2121,11 @@
   ?~  dek-arg  (respond-payload eyre-id not-found:gen)
   =/  q=@t      (fall (get-arg args 'q') '')
   =/  ret=tape  (trip (fall (get-arg args 'return') ''))
-  =/  dek=(unit @tas)  (slaw %tas u.dek-arg)
-  ?~  dek  (respond-payload eyre-id not-found:gen)
-  ?.  (~(has in (silt clay-desks)) u.dek)
-    (respond-payload eyre-id not-found:gen)
-  =/  walked  (walk-clay-desk u.dek)
-  =/  hits  (filter-clay-paths q files.walked)
+  =/  picker  (clay-picker u.dek-arg q)
+  ?~  picker  (respond-payload eyre-id not-found:gen)
   %+  respond-payload  eyre-id
   %-  manx-response:gen
-  (clay-results:index our.bol ret u.dek total.walked hits)
+  (clay-results:index our.bol ret u.picker)
 ::
 ++  form-got
   |=  [fields=(map @t @t) key=@t]
@@ -2246,8 +2189,6 @@
           (add now.bol shared-fetch-window)
       ==
   ==
-::
-::  +clay-file-text: read one clay file as text.
 ::
 ++  clay-file-text
   |=  pax=path
@@ -2373,6 +2314,20 @@
       (~(has by items.u.found) u.card.scope)
   ==
 ::
+++  attach-clay-context
+  |=  [id=@tas source=context-source mode=?(%add %refresh)]
+  ^-  (quip card _state)
+  =/  loaded=(each acquired-context tang)
+    (mule |.((read-clay-context locator.source %attach)))
+  ?:  ?=(%| -.loaded)
+    ?:  =(%refresh mode)  [~ state]
+    =.  contexts.state  (~(put by contexts.state) id source(status %failed, error 'clay-unavailable'))
+    (fail-action %blocked %clay-unavailable)
+  =/  origin  origin-revision.p.loaded
+  =.  context-revs.state
+    (~(put by context-revs.state) id ?~(origin 0 (slav %ud u.origin)))
+  (accept-context source content.p.loaded coverage.p.loaded locator.source origin %clay-text)
+::
 ++  accept-context
   |=  $:  source=context-source
           content=@t
@@ -2382,7 +2337,6 @@
           extraction=@tas
       ==
   ^-  (quip card _state)
-  ?.  active.source  [~ state]
   =/  published
     %:  publish-snapshot:ev
       our.bol  now.bol  source  content  coverage  final-locator  origin  extraction  evidence.state
@@ -2409,13 +2363,18 @@
   =.  state  (archive-source id source)
   $(rows t.rows)
 ::
+++  deactivate-source
+  |=  [id=@tas source=context-source]
+  ^-  _state
+  =.  contexts.state
+    (~(put by contexts.state) id source(active %.n, generation +(generation.source), updated-at now.bol))
+  state(outstanding-keens (~(del by outstanding-keens.state) id))
+::
 ++  archive-source
   |=  [id=@tas source=context-source]
   ^-  _state
   =/  before  observation-view
-  =.  contexts.state
-    (~(put by contexts.state) id source(active %.n, generation +(generation.source), updated-at now.bol))
-  =.  outstanding-keens.state  (~(del by outstanding-keens.state) id)
+  =.  state  (deactivate-source id source)
   =/  tracker  (agent-tracker our.bol now.bol before observation-view operating.state)
   =.  operating.state  (one:tracker [%context our.bol %root id])
   state
@@ -2504,13 +2463,7 @@
   |=  fence=entity-precondition
   ^-  json
   =/  key  key.fence
-  =/  base
-    %-  pairs:enjs:format
-    :~  ['ref' (key-json:ev key)]
-        ['version' ?~(seen.fence ~ (version-json:ev u.seen.fence))]
-        ['content' b+content.fence]
-        ['review' b+review.fence]
-    ==
+  =/  base  (precondition-json:effects fence)
   ?.  ?~(seen.fence %.n present.u.seen.fence)  base
   =/  parent  (~(get by stacks.state) ?:(=(%stack kind.key) id.key scope.key))
   ?~  parent  base
@@ -2581,6 +2534,10 @@
           observed=[stacks=@ud cards=@ud]
       ==
   =/  words  (prompt-tokens prompt)
+  =/  higher-score
+    |=  [a=[score=@ud id=@tas *] b=[score=@ud id=@tas *]]
+    ?:  =(score.a score.b)  (aor id.a id.b)
+    (gth score.a score.b)
   ::  Keep the scores used for each stack total. Ranking its cards
   ::  then needs no second tokenization of their titles and fronts.
   =/  ranked=(list [score=@ud id=@tas rows=(list [score=@ud name=@tas =item])])
@@ -2594,9 +2551,7 @@
         =/  score  (overlap-score words (rap 3 title.content.item.row ' ' front.content.item.row ~))
         [[score row] (add total score)]
       [q.cards id p.cards]
-    |=  [a=[score=@ud id=@tas *] b=[score=@ud id=@tas *]]
-    ?:  =(score.a score.b)  (aor id.a id.b)
-    (gth score.a score.b)
+    higher-score
   =/  gaps=library-gaps
     %-  ~(rep by stack-subs.state)
     |=  [[[who=@p id=@tas] *] acc=library-gaps]
@@ -2618,11 +2573,7 @@
   =/  stack-key=entity-key  [%stack our.bol %root id]
   =.  fences  [[stack-key (~(get by versions.operating.state) stack-key) %.y %.n] fences]
   =.  stacks  +(stacks)
-  =/  card-rows
-    %+  sort  rows.i.ranked
-    |=  [a=[score=@ud name=@tas *] b=[score=@ud name=@tas *]]
-    ?:  =(score.a score.b)  (aor name.a name.b)
-    (gth score.a score.b)
+  =/  card-rows  (sort rows.i.ranked higher-score)
   =/  taken=@ud  0
   |-
   ?~  card-rows  ^$(ranked t.ranked)
@@ -2650,24 +2601,21 @@
 ++  freeze-change-packet
   |=  [id=@tas attempt=@ud]
   ^-  (quip card _state)
-  =/  request  (~(get by changes.state) id)
-  ?~  request  (fail-action %blocked %change-not-found)
+  =/  request  (~(got by changes.state) id)
   =/  key=entity-key  [%change our.bol %root id]
-  ?.  ?&(=(%working status.u.request) ?=(~ packet.u.request))
-    (fail-action %blocked %packet-already-frozen)
   =/  selection=[fences=(list entity-precondition) omissions=(list json) observed=[stacks=@ud cards=@ud]]
-    ?:  =(%desk target.u.request)  [~ ~ 0 0]
-    (library-selection prompt.u.request)
+    ?:  =(%desk target.request)  [~ ~ 0 0]
+    (library-selection prompt.request)
   =/  observations  fences.selection
   =/  stack-index
     (fall (~(get by read-indexes.operating.state) [%stack `our.bol ~ ~ ~]) *agent-read-index)
   =/  card-index
     (fall (~(get by read-indexes.operating.state) [%card `our.bol ~ ~ ~]) *agent-read-index)
   =/  full=?
-    ?:  =(%desk target.u.request)  %.y
+    ?:  =(%desk target.request)  %.y
     ?&(=(total.stack-index stacks.observed.selection) =(total.card-index cards.observed.selection))
   =/  coverage=json
-    ?:  =(%desk target.u.request)  ~
+    ?:  =(%desk target.request)  ~
     %-  pairs:enjs:format
     :~  ['scope' s+'local-library']
         ['owner' s+(scot %p our.bol)]
@@ -2697,9 +2645,9 @@
       work           key
       attempt        attempt
       scope          [%change id]
-      profile        profile.u.request
-      mode           target.u.request
-      objective      prompt.u.request
+      profile        profile.request
+      mode           target.request
+      objective      prompt.request
       front          front
       selections     (complete-selections [%change id] selections)
       max-bytes      131.072
@@ -2710,9 +2658,23 @@
   =/  retained=(unit @ux)
     ?:((~(has by packets.evidence.state) id.packet.built) `id.packet.built ~)
   =.  changes.state
-    (~(put by changes.state) id u.request(packet retained, scope-preconditions observations, updated-at now.bol))
+    (~(put by changes.state) id request(packet retained, scope-preconditions observations, updated-at now.bol))
   ?^  blocked.packet.built  (fail-action %blocked u.blocked.packet.built)
   [~ state]
+::
+++  settle-proposal
+  |=  [capture-id=@tas proposal-id=@tas session=capture]
+  ^-  _state
+  =.  proposals.session  (~(del by proposals.session) proposal-id)
+  =.  status.session  ?:(=(~ proposals.session) %complete %open)
+  state(captures (~(put by captures.state) capture-id session))
+::
+++  store-answer
+  |=  [question=card-question response=@t usage=(unit @ud) bytes=@ud]
+  ^-  _state
+  =.  question  question(status %answered, response response, updated-at now.bol)
+  =.  questions.state  (~(put by questions.state) id.question question)
+  (record-usage [%question our.bol %root id.question] usage citations.question bytes)
 ::
 ++  block-question
   |=  [question=card-question reason=@tas]
@@ -2739,7 +2701,7 @@
   ?~  version  (block-question question %subject-version-unavailable)
   =/  profile  (generation-model id.profile.question)
   ?~  profile  (block-question question %model-unavailable)
-  ?.  =(u.profile(origin '', registered-at 0) profile.question(origin '', registered-at 0))
+  ?.  (same-model u.profile profile.question)
     (block-question question %model-unavailable)
   =.  question
     %=  question
@@ -2889,19 +2851,18 @@
     [~ state]
   =.  operating.state  operating.state(changed ~, failure ~)
   =/  original  state
-  =/  semantic=action  payload.cmd
   =/  receipt=operation-receipt
     %*  .  *operation-receipt
       epoch       epoch.cmd
       id          operation.cmd
       digest      digest.cmd
       submission  submission.cmd
-      action      -.semantic
+      action      -.payload.cmd
       status      %invalid
       reason      %invalid-command
       effect      %none
       authority   ?:(system-authorized %system ?:(operator-authorized %operator %planner))
-      work        (work-key our.bol semantic)
+      work        (work-key our.bol payload.cmd)
       revision    revision.operating.state
       at          now.bol
     ==
@@ -2915,7 +2876,7 @@
     ?.  ?|(operator-authorized (planner-action payload.cmd))
       [%& (fail-action %unauthorized %operator-entrypoint-required)]
     %-  mule
-    |.  (poke-seer-action(acting-operation operation.cmd, acting-epoch epoch.cmd) payload.cmd)
+    |.  (poke-seer-action payload.cmd)
   =/  moves=(list card)  ~
   ?:  ?=(%| -.result)
     =.  receipt  receipt(reason %action-trapped)
@@ -2924,11 +2885,11 @@
   =.  state  +.p.result
   =/  keys  ~(tap in changed.operating.state)
   =/  limit
-    ?:  ?=(?(%new-stack %copy-stack %delete-stack %review-stack) -.semantic)
+    ?:  ?=(?(%new-stack %copy-stack %delete-stack %review-stack) -.payload.cmd)
       stack-entity-limit
     256
   ?:  ?&  (gth (lent keys) limit)
-          !?=(?(%archive-orphan-contexts %collect-retained %purge-evidence %retire-operation-epoch) -.semantic)
+          !?=(?(%archive-orphan-contexts %collect-retained %purge-evidence %retire-operation-epoch) -.payload.cmd)
       ==
     =.  state  original
     (retain-receipt receipt(status %budget-exhausted, reason %affected-limit) ~)
@@ -2955,7 +2916,7 @@
       `(cancel-card:net (request-wire key attempt.u.old))
     moves
   =^  moves  state
-    ?.  ?=(%purge-evidence -.semantic)  [moves state]
+    ?.  ?=(%purge-evidence -.payload.cmd)  [moves state]
     (cancel-purged original keys moves)
   =/  failure  failure.operating.state
   =/  no-change
@@ -2963,10 +2924,10 @@
         ?=(~ moves)
         =(original(operating *agent-state) state(operating *agent-state))
         ::  An already queued card or stack still succeeds without facts.
-        !?=(?(%retire-operation-epoch %raise-item %review-stack) -.semantic)
+        !?=(?(%retire-operation-epoch %raise-item %review-stack) -.payload.cmd)
     ==
   =?  failure  ?&(?=(~ failure) no-change)
-    ?:  ?=(?(%archive-orphan-contexts %collect-retained %set-context-egress %update-review %replace-assistant-models %refresh-catalog %clear-account %cancel-work) -.semantic)
+    ?:  ?=(?(%archive-orphan-contexts %collect-retained %set-context-egress %update-review %replace-assistant-models %refresh-catalog %clear-account %cancel-work) -.payload.cmd)
       ~
     `[%blocked %action-not-applicable]
   =.  receipt
@@ -2979,15 +2940,15 @@
       effect
         ?:  ?=([~ %outcome-unknown *] failure)  %unknown
         ?:  (lien keys |=(key=entity-key ?=(?(%card %stack) kind.key)))  %committed
-        ?:  ?=(?(%stage-card %propose-change %finish-change) -.semantic)  ?~(failure %staged %none)
+        ?:  ?=(?(%stage-card %propose-change %finish-change) -.payload.cmd)  ?~(failure %staged %none)
         %none
     ==
   =/  job=(unit work-record)
     ?~  work.receipt  ~
     (~(get by jobs.operating.state) u.work.receipt)
   =?  attempt.receipt  ?=(^ job)  `attempt.u.job
-  =?  plan.receipt  ?=(%apply-change -.semantic)  `digest.semantic
-  =?  plan.receipt  ?=(%approve-proposal -.semantic)  `digest.semantic
+  =?  plan.receipt  ?=(%apply-change -.payload.cmd)  `digest.payload.cmd
+  =?  plan.receipt  ?=(%approve-proposal -.payload.cmd)  `digest.payload.cmd
   (retain-receipt receipt moves)
 ::
 ++  retain-receipt
@@ -3015,7 +2976,6 @@
 ++  commit-preview
   |=  preview=plan-preview
   ^-  (quip card _state)
-  ?.  =(%ok status.preview)  (fail-action status.preview reason.preview)
   =/  before  observation-view
   ::  Commit the exact fully validated candidate, not reconstructed actions.
   =.  stacks.state  candidate.preview
@@ -3140,12 +3100,12 @@
           now.bol
       ==
     =<  abet
-    ~(add-stack stack-emit (create-stack conf items.act))
+    ~(add-stack stack-emit (create-stack:effects conf items.act))
       %new-item
     =/  existing  (~(get by stacks.state) stak.act)
     ?:  ?~(existing %.n (~(has by items.u.existing) name.act))
       (fail-action %conflict %card-id-in-use)
-    =/  new-item=item  (create-item act)
+    =/  new-item=item  (create-item:effects src.bol now.bol act)
     ::  the card also takes the review slot under its name, and the queue
     ::  reads a slot as [author stack name] (+sm2-reviews). a slot it
     ::  reads as another card keeps that card, and the name is in use:
@@ -3159,11 +3119,9 @@
         ==
       (fail-action %conflict %card-id-in-use)
     =<  abet
-    =/  sub=(unit stack)
-      (~(get by stack-subs) [stack-owner.act stak.act])
-    =/  pub=(unit stack)
-      (~(get by stacks) stak.act)
-    ?~  pub
+    ?~  existing
+      =/  sub=(unit stack)
+        (~(get by stack-subs) [stack-owner.act stak.act])
       ?~  sub
         this
       ?>  ?=(%.y -.info.u.sub)
@@ -3174,10 +3132,10 @@
       ::
       =/  =stack-info  +.info.u.sub
       %~  add-stack  stack-emit
-      %+  create-stack  stack-info(owner our.bol, filename stak.act)
+      %+  create-stack:effects  stack-info(owner our.bol, filename stak.act)
       (my [[name.act new-item] ~])
     %.  new-item
-    %~  add-item  stack-emit  u.pub
+    %~  add-item  stack-emit  u.existing
     ::
       %delete-stack
     =/  stack-to-delete  (context-stack who.act stak.act)
@@ -3249,10 +3207,7 @@
     =/  refusal  (answer-refusal [owner.act stak.act item.act])
     ?^  refusal  (fail-action %conflict u.refusal)
     =/  is-owner=?  =(our.bol owner.act)
-    =/  stk=stack
-      ?:  is-owner
-        (~(got by stacks) stak.act)
-      (~(got by stack-subs) [owner.act stak.act])
+    =/  stk  (need (context-stack owner.act stak.act))
     =/  =item  (~(got by items.stk) item.act)
     =/  rkey=card-key  [owner.act stak.act item.act]
     =/  kind=review-kind
@@ -3272,9 +3227,8 @@
       =/  version  (~(get by versions.operating.state) key)
       ?~  version  learning.state
       (record-grade:memory our.bol now.bol key u.version answer.act learning.state)
-    =/  mov=(unit card)
-      ?:  is-owner
-        ~
+    =<  abet
+    ?.  is-owner
       =/  new-act=action
         :*  %new-item
             owner.act
@@ -3286,7 +3240,7 @@
             front.content.item
             back.content.item
         ==
-      :-  ~
+      %-  emit
       :*  %pass
           /stacks
           %agent
@@ -3295,9 +3249,6 @@
           %seer-action
           (command-vase epoch.operating.state (local-operation new-act) new-act)
       ==
-    =<  abet
-    ?.  ?=(%~ mov)
-      (emit (need mov))
     %.  [item answer.act]
     %~  update-learn  stack-emit  stk
       %update-review
@@ -3340,7 +3291,7 @@
       %import-file
     (import-from-file path.act)
       %retire-operation-epoch
-    =^  moves  state  (fence-running %epoch-retired)
+    =^  moves  state  fence-running
     =.  operating.state
       operating.state(epoch (max now.bol +(epoch.operating.state)), receipts ~, receipt-count 0)
     [moves state]
@@ -3458,7 +3409,7 @@
     ?.  =(%open status.u.session)  (fail-action %blocked %capture-complete)
     =/  profile  (~(get by models.state) id.profile.act)
     ?~  profile  (fail-action %blocked %model-unavailable)
-    ?.  =(u.profile(origin '', registered-at 0) profile.act(origin '', registered-at 0))
+    ?.  (same-model u.profile profile.act)
       (fail-action %conflict %model-changed)
     =/  req=packet-request
       %*  .  *packet-request
@@ -3544,13 +3495,8 @@
     ?^  error.decision  (fail-action %blocked u.error.decision)
     =^  add-cards  state  (commit-preview preview)
     =.  learning.state  store.decision
-    =/  left=(map @tas proposal)
-      (~(del by proposals.session) proposal.act)
-    =.  proposals.session  left
     =.  approved.session  +(approved.session)
-    =.  status.session  ?:(=(~ left) %complete %open)
-    =.  captures.state
-      (~(put by captures.state) capture.act session)
+    =.  state  (settle-proposal capture.act proposal.act session)
     =/  origin=provenance:seer-types
       :*  %capture
           capture.act
@@ -3577,14 +3523,8 @@
     =/  decision  (decide-artifact:memory our.bol now.bol u.artifact.draft %rejected reason.act learning.state)
     ?^  error.decision  (fail-action %blocked u.error.decision)
     =.  learning.state  store.decision
-    =/  left=(map @tas proposal)
-      (~(del by proposals.session) proposal.act)
-    =.  proposals.session  left
     =.  rejected.session  +(rejected.session)
-    =.  status.session  ?:(=(~ left) %complete %open)
-    =.  captures.state
-      (~(put by captures.state) capture.act session)
-    [~ state]
+    [~ (settle-proposal capture.act proposal.act session)]
       %discard-capture
     =/  maybe-session  (~(get by captures.state) capture.act)
     ?~  maybe-session  [~ state]
@@ -3653,16 +3593,7 @@
     ?.  =(%clay kind.act)
       (accept-context source content.act %full locator.act ~ %owner-text)
     =/  foreign  (foreign-clay-locator kind.act locator.act)
-    ?~  foreign
-      =/  loaded=(each acquired-context tang)
-        (mule |.((read-clay-context locator.act %attach)))
-      ?:  ?=(%| -.loaded)
-        =.  contexts.state  (~(put by contexts.state) id.act source(status %failed, error 'clay-unavailable'))
-        (fail-action %blocked %clay-unavailable)
-      =/  parsed  (need (parse-clay-locator locator.act))
-      =.  context-revs.state
-        (~(put by context-revs.state) id.act (clay-desk-rev dek.parsed))
-      (accept-context source content.p.loaded coverage.p.loaded locator.act origin-revision.p.loaded %clay-text)
+    ?~  foreign  (attach-clay-context id.act source %add)
     (fetch-shared id.act generation.source u.foreign)
       %set-context-egress
     =/  found  (~(get by contexts.state) id.act)
@@ -3686,20 +3617,11 @@
     =/  [id=@tas source=context-source]  i.rows
     ?:  ?|(!active.source (context-scope-exists scope.source))
       $(rows t.rows)
-    =.  contexts.state
-      (~(put by contexts.state) id source(active %.n, generation +(generation.source), updated-at now.bol))
-    =.  outstanding-keens.state  (~(del by outstanding-keens.state) id)
-    $(rows t.rows)
+    $(rows t.rows, state (deactivate-source id source))
       %remove-context-source
     =/  maybe-source  (~(get by contexts.state) id.act)
     ?~  maybe-source  [~ state]
-    =/  source  u.maybe-source
-    =.  active.source  %.n
-    =.  generation.source  +(generation.source)
-    =.  outstanding-keens.state  (~(del by outstanding-keens.state) id.act)
-    =.  updated-at.source  now.bol
-    =.  contexts.state  (~(put by contexts.state) id.act source)
-    [~ state]
+    [~ (deactivate-source id.act u.maybe-source)]
       %finish-context-source
     =/  maybe-source  (~(get by contexts.state) id.act)
     ?~  maybe-source  [~ state]
@@ -3723,11 +3645,11 @@
     ?.  ?&(active.source =(%working status.source) =(attempt.act attempt.source))
       (fail-action %blocked %attempt-fenced)
     =.  status.source  %failed
-    =.  error.source  (scot %tas error.act)
+    =.  error.source  error.act
     =.  updated-at.source  now.bol
     =.  contexts.state  (~(put by contexts.state) id.act source)
     (fail-action %blocked error.act)
-      %refresh-context-source
+      ?(%refresh-context-source %retry-context-source)
     =/  maybe-source  (~(get by contexts.state) id.act)
     ?~  maybe-source  [~ state]
     =/  source  u.maybe-source
@@ -3736,63 +3658,31 @@
             !=(%working status.source)
         ==
       [~ state]
-    =.  generation.source  +(generation.source)
-    ?.  =(%clay kind.source)
-      ?:  =(%web kind.source)
-        [~ state(contexts (~(put by contexts.state) id.act source(status %pending, error '', updated-at now.bol)))]
-      =/  body  (context-body source evidence.state)
-      ?~  body  [~ state]
-      (accept-context source u.body %full locator.source ~ %owner-text)
-    =/  foreign
-      (foreign-clay-locator kind.source locator.source)
-    ?^  foreign
-      =.  status.source  %pending
-      =.  error.source  ''
-      =.  updated-at.source  now.bol
-      =.  contexts.state
-        (~(put by contexts.state) id.act source)
-      (fetch-shared id.act generation.source u.foreign)
-    =/  parsed  (parse-clay-locator locator.source)
-    ?~  parsed  [~ state]
-    =/  loaded=(each acquired-context tang)
-      (mule |.((read-clay-context locator.source %attach)))
-    ?:  ?=(%| -.loaded)  [~ state]
-    =.  context-revs.state
-      (~(put by context-revs.state) id.act (clay-desk-rev dek.u.parsed))
-    (accept-context source content.p.loaded coverage.p.loaded locator.source origin-revision.p.loaded %clay-text)
-      %retry-context-source
-    =/  maybe-source  (~(get by contexts.state) id.act)
-    ?~  maybe-source  [~ state]
-    =/  source  u.maybe-source
-    ?.  ?&  active.source
-            =(%failed status.source)
-        ==
-      [~ state]
     =/  foreign  (foreign-clay-locator kind.source locator.source)
-    ?.  ?|(=(%web kind.source) ?=(^ foreign))  [~ state]
+    =/  remote  ?|(=(%web kind.source) ?=(^ foreign))
+    ?:  ?&(=(%retry-context-source -.act) !?&(=(%failed status.source) remote))
+      [~ state]
     =.  generation.source  +(generation.source)
-    =.  status.source  %pending
-    =.  error.source  ''
-    =.  updated-at.source  now.bol
-    =.  contexts.state  (~(put by contexts.state) id.act source)
-    ?~  foreign  [~ state]
-    (fetch-shared id.act generation.source u.foreign)
+    ?:  remote
+      =.  contexts.state
+        (~(put by contexts.state) id.act source(status %pending, error '', updated-at now.bol))
+      ?~  foreign  [~ state]
+      (fetch-shared id.act generation.source u.foreign)
+    ?:  =(%clay kind.source)  (attach-clay-context id.act source %refresh)
+    =/  body  (context-body source evidence.state)
+    ?~  body  [~ state]
+    (accept-context source u.body %full locator.source ~ %owner-text)
       %fetch-remote-manifest
     ?.  =(our.bol src.bol)  [~ state]
     (fetch-remote-manifest who.act)
       %share-clay-context
     ?.  =(our.bol src.bol)  [~ state]
     ?.  ?=([@ @ @ *] pax.act)  [~ state]
-    =/  dek=@tas  `@tas`i.pax.act
-    =/  rest=path  t.pax.act
-    =/  file-mark=@ta  (rear rest)
+    =/  file-mark=@ta  (rear `path`t.pax.act)
     ?.  (~(has in clay-text-marks) file-mark)  [~ state]
-    =/  loc=tape
-      %-  zing
-      :-  "/{(trip (scot %p our.bol))}/{(trip dek)}"
-      (turn rest |=(k=@ta "/{(trip k)}"))
+    =/  label  (spat [(scot %p our.bol) pax.act])
     =/  loaded=(each acquired-context tang)
-      (mule |.((read-clay-context (crip loc) %share)))
+      (mule |.((read-clay-context label %share)))
     ?:  ?=(%| -.loaded)  [~ state]
     =/  content=@t  content.p.loaded
     ?:  ?|  =(0 (met 3 content))
@@ -3801,7 +3691,6 @@
       [~ state]
     =/  old  (~(get by shared-context.state) pax.act)
     =/  file-rev=@ud  ?~(old 1 +(rev.u.old))
-    =/  label=@t  (crip loc)
     =.  shared-context.state
       %+  ~(put by shared-context.state)  pax.act
       [file-rev label file-mark (met 3 content)]
@@ -3839,8 +3728,6 @@
       ==
     (prepare-question question selections.act max-bytes.act excerpt-bytes.act 1)
       %replace-assistant-models
-    ?:  (gth (lent (scag 129 profiles.act)) 128)
-      (fail-action %budget-exhausted %model-limit)
     ::  Only the named provider's profiles are replaced; the other
     ::  provider's catalog keeps its own observation.
     =/  kept=(map @tas assistant-model)
@@ -3854,17 +3741,11 @@
       =.  catalog-revision.operating.state  +(catalog-revision.operating.state)
       [~ state(models catalog)]
     =/  profile  i.rows
-    ?.  ?&  !=(0 id.profile)
-            !=(%toil id.profile)
-            (bounded-text:ev id.profile 128)
-            =(provider.act provider.profile)
-            !=('' selector.profile)
+    ?.  ?&  (bounded-text:ev id.profile 128)
             (bounded-text:ev selector.profile 512)
-            !=('' model.profile)
             (bounded-text:ev model.profile 512)
             !=('' label.profile)
             (bounded-text:ev label.profile 240)
-            (bounded-text:ev description.profile 2.048)
             !(~(has by catalog) id.profile)
         ==
       (fail-action %invalid %invalid-model-catalog)
@@ -3888,13 +3769,7 @@
     ?^  error.retained  (block-question question u.error.retained)
     =.  learning.state  store.retained
     =.  citations.question  citations.act
-    =.  status.question  %answered
-    =.  response.question  response.act
-    =.  updated-at.question  now.bol
-    =.  questions.state
-      (~(put by questions.state) id.act question)
-    =.  state  (record-usage [%question our.bol %root id.act] usage.act citations.act (met 3 response.act))
-    [~ state]
+    [~ (store-answer question response.act usage.act (met 3 response.act))]
       %apply-card-edit
     =/  maybe-question  (~(get by questions.state) id.act)
     ?~  maybe-question  [~ state]
@@ -3935,29 +3810,18 @@
           back.act
       ==
     =^  edit-cards  state  (poke-seer-action edit-act)
-    =.  status.question        %answered
-    =.  response.question      response.act
     =.  result-title.question  title.act
     =.  result-front.question  front.act
     =.  result-back.question   back.act
-    =.  updated-at.question    now.bol
-    =.  questions.state
-      (~(put by questions.state) id.act question)
     =/  bytes  :(add (met 3 title.act) (met 3 front.act) (met 3 back.act) (met 3 response.act))
-    =.  state  (record-usage [%question our.bol %root id.act] usage.act citations.act bytes)
-    [edit-cards state]
+    [edit-cards (store-answer question response.act usage.act bytes)]
       %fail-card-question
     =/  maybe-question  (~(get by questions.state) id.act)
     ?~  maybe-question  [~ state]
     =/  question  u.maybe-question
     ?.  ?&(=(%working status.question) =(attempt.act attempt.question))
       (fail-action %blocked %attempt-fenced)
-    =.  status.question  %failed
-    =.  response.question  (scot %tas response.act)
-    =.  updated-at.question  now.bol
-    =.  questions.state
-      (~(put by questions.state) id.act question)
-    (fail-action %blocked response.act)
+    (block-question question response.act)
       %retry-card-question
     =/  maybe-question  (~(get by questions.state) id.act)
     ?~  maybe-question  [~ state]
@@ -3987,7 +3851,7 @@
       (fail-action %invalid %invalid-change-prompt)
     =/  profile  (generation-model id.profile.act)
     ?~  profile  (fail-action %blocked %model-unavailable)
-    ?.  =(u.profile(origin '', registered-at 0) profile.act(origin '', registered-at 0))
+    ?.  (same-model u.profile profile.act)
       (fail-action %conflict %model-changed)
     =/  request=change-request
       %*  .  *change-request
@@ -4082,7 +3946,7 @@
     ?.  ?&(=(%working status.request) =(attempt.act attempt.request))
       (fail-action %blocked %attempt-fenced)
     =.  status.request      %failed
-    =.  response.request    (scot %tas response.act)
+    =.  response.request    response.act
     =.  updated-at.request  now.bol
     =.  changes.state  (~(put by changes.state) id.act request)
     (fail-action %blocked response.act)
@@ -4112,8 +3976,6 @@
     ?^  created
       =/  op  i.created
       ?.  =(%create-card kind.op)  $(created t.created)
-      =/  parent  (~(get by stacks.state) stack.op)
-      ?:  ?|(?=(~ parent) !(~(has by items.u.parent) card.op))  $(created t.created)
       =/  origin=provenance:seer-types
         :*  %plan
             id.act
@@ -4413,33 +4275,17 @@
     $(rows r.rows)
   ::  Existing live records are explicit dependencies, including answered
   ::  explanations. Deleting a record releases it; unlink does not purge it.
-  =.  keep-packets
-    =/  rows  questions.state
+  =/  retain-packets
+    |*  [rows=(tree (pair)) kept=(set @ux) packet-of=$-(* (unit @ux))]
     |-  ^-  (set @ux)
-    ?~  rows  keep-packets
-    =.  keep-packets
-      ?~  packet.q.n.rows  keep-packets
-      (~(put in keep-packets) u.packet.q.n.rows)
-    =.  keep-packets  $(rows l.rows)
+    ?~  rows  kept
+    =/  packet  (packet-of q.n.rows)
+    =?  kept  ?=(^ packet)  (~(put in kept) u.packet)
+    =.  kept  $(rows l.rows)
     $(rows r.rows)
-  =.  keep-packets
-    =/  rows  changes.state
-    |-  ^-  (set @ux)
-    ?~  rows  keep-packets
-    =.  keep-packets
-      ?~  packet.q.n.rows  keep-packets
-      (~(put in keep-packets) u.packet.q.n.rows)
-    =.  keep-packets  $(rows l.rows)
-    $(rows r.rows)
-  =.  keep-packets
-    =/  rows  provenance.state
-    |-  ^-  (set @ux)
-    ?~  rows  keep-packets
-    =.  keep-packets
-      ?~  packet.q.n.rows  keep-packets
-      (~(put in keep-packets) u.packet.q.n.rows)
-    =.  keep-packets  $(rows l.rows)
-    $(rows r.rows)
+  =.  keep-packets  (retain-packets questions.state keep-packets |=(row=card-question packet.row))
+  =.  keep-packets  (retain-packets changes.state keep-packets |=(row=change-request packet.row))
+  =.  keep-packets  (retain-packets provenance.state keep-packets |=(row=provenance:seer-types packet.row))
   =.  keep-packets
     =/  rows  captures.state
     |-  ^-  (set @ux)
@@ -4447,15 +4293,7 @@
     =.  keep-packets
       ?~  packet.q.n.rows  keep-packets
       (~(put in keep-packets) u.packet.q.n.rows)
-    =.  keep-packets
-      =/  drafts  proposals.q.n.rows
-      |-  ^-  (set @ux)
-      ?~  drafts  keep-packets
-      =.  keep-packets
-        ?~  packet.q.n.drafts  keep-packets
-        (~(put in keep-packets) u.packet.q.n.drafts)
-      =.  keep-packets  $(drafts l.drafts)
-      $(drafts r.drafts)
+    =.  keep-packets  (retain-packets proposals.q.n.rows keep-packets |=(row=proposal packet.row))
     =.  keep-packets  $(rows l.rows)
     $(rows r.rows)
   =/  kept
@@ -4487,7 +4325,6 @@
   %=  u.job
     usage                  usage
     consumed-output-bytes  (add bytes (citation-bytes:memory citations))
-    checkpoint             %output-received
   ==
 ::
 ++  work-window
@@ -4580,7 +4417,6 @@
   %provider-error
 ::
 ++  fence-running
-  |=  reason=@tas
   ^-  (quip card _state)
   =/  rows  ~(tap by jobs.operating.state)
   =|  moves=(list card)
@@ -4589,7 +4425,7 @@
   =/  [key=entity-key job=work-record]  i.rows
   ?.  ?=(?(%running %queued) execution.job)  $(rows t.rows)
   =/  running  =(%running execution.job)
-  =/  stop  ?:(?&(running ?=(?(%question %change) kind.key)) %outcome-unknown reason)
+  =/  stop  ?:(?&(running ?=(?(%question %change) kind.key)) %outcome-unknown %epoch-retired)
   =/  cancels  ?:(running (cancel-cards key attempt.job) ~)
   =^  ignored  state  (stop-work key stop)
   =.  failure.operating.state  ~
@@ -4617,16 +4453,16 @@
       %question
         =/  req  (~(get by questions.state) id.key)
         ?~  req  state
-        state(questions (~(put by questions.state) id.key u.req(status %failed, response (scot %tas reason), updated-at now.bol)))
+        state(questions (~(put by questions.state) id.key u.req(status %failed, response reason, updated-at now.bol)))
       %change
         =/  req  (~(get by changes.state) id.key)
         ?~  req  state
-        state(changes (~(put by changes.state) id.key u.req(status %failed, response (scot %tas reason), updated-at now.bol)))
+        state(changes (~(put by changes.state) id.key u.req(status %failed, response reason, updated-at now.bol)))
       %context
         =/  req  (~(get by contexts.state) id.key)
         ?~  req  state
         =.  outstanding-keens.state  (~(del by outstanding-keens.state) id.key)
-        state(contexts (~(put by contexts.state) id.key u.req(status %failed, error (scot %tas reason), generation +(generation.u.req), updated-at now.bol)))
+        state(contexts (~(put by contexts.state) id.key u.req(status %failed, error reason, generation +(generation.u.req), updated-at now.bol)))
       %login
         =/  req  (~(get by logins.state) id.key)
         ?~  req  state
@@ -4646,7 +4482,7 @@
   ?:  =(%outcome-unknown reason)  (fail-action %outcome-unknown reason)
   [~ state]
 ::
-::  +flush: the transport boundary. runs after every event: renew
+::  +flush: the transport boundary. renew
 ::  expiring accounts that pending work needs, then start whatever the
 ::  concurrency bounds allow. each dispatch is its own recorded command.
 ::
@@ -4860,7 +4696,7 @@
   ?^  failure
     =/  current  (~(got by changes.state) id)
     =.  changes.state
-      (~(put by changes.state) id current(status %failed, response (scot %tas reason.u.failure), updated-at now.bol))
+      (~(put by changes.state) id current(status %failed, response reason.u.failure, updated-at now.bol))
     [~ state]
   =/  current  (~(got by changes.state) id)
   =/  packet
@@ -5008,7 +4844,7 @@
   =/  rejected  (destination-error:net locator.source)
   ?^  rejected
     =.  contexts.state
-      (~(put by contexts.state) id source(status %failed, error (scot %tas u.rejected), updated-at now.bol))
+      (~(put by contexts.state) id source(status %failed, error u.rejected, updated-at now.bol))
     (fail-action %blocked u.rejected)
   =/  attempt  +(attempt.source)
   =.  contexts.state
@@ -5170,16 +5006,7 @@
   |=  row=json
   ^-  (unit state-operation)
   =/  kind-text  (string-or:net row 'kind' '')
-  =/  kind=(unit state-operation-kind)
-    ?+  kind-text  ~
-      %'create-stack'  `%create-stack
-      %'rename-stack'  `%rename-stack
-      %'delete-stack'  `%delete-stack
-      %'create-card'   `%create-card
-      %'edit-card'     `%edit-card
-      %'delete-card'   `%delete-card
-      %'queue-card'    `%queue-card
-    ==
+  =/  kind  ((soft state-operation-kind) kind-text)
   ?~  kind  ~
   =/  field
     |=  [name=@t rule=?(%optional %present %nonblank)]
@@ -5771,12 +5598,9 @@
   ^-  (quip card _state)
   =/  entry  (~(get by shared-context.state) pax)
   ?~  entry  ~|(%shared-file-not-listed !!)
-  =/  loc=tape
-    %-  zing
-    :-  "/{(trip (scot %p our.bol))}"
-    (turn pax |=(k=@ta "/{(trip k)}"))
+  =/  loc  (spat [(scot %p our.bol) pax])
   =/  loaded=(each acquired-context tang)
-    (mule |.((read-clay-context (crip loc) %share)))
+    (mule |.((read-clay-context loc %share)))
   ?:  ?=(%| -.loaded)  ~|(%shared-file-unreadable !!)
   ?:  (gth (met 3 content.p.loaded) 131.072)
     ~|(%shared-file-too-large !!)
@@ -5953,7 +5777,6 @@
     (emit [%pass /import/(scot %p who)/[name] %agent [who %seer] %leave ~])
   ==
 ::
-++  our-beak  /(scot %p our.bol)/[q.byk.bol]/(scot %da now.bol)
 ++  wake
   |=  =wire
   ^-  (quip card _state)
@@ -5964,9 +5787,7 @@
       %+  biff
         (~(get by stacks) i.t.wire)
       |=(=stack (~(get by items.stack) i.t.t.wire))
-    ?~  item
-      ~&  peer+"missing {(spud t.t.wire)} item scheduled for review!"
-      [~ state]
+    ?~  item  [~ state]
     ::  an answer since this timer was set scheduled a different review;
     ::  only the timer for the newest answer admits the card
     ::
@@ -5974,7 +5795,7 @@
     ?.  &(?=(^ due) =(due (slaw %da i.t.t.t.wire)))
       [~ state]
     =<  abet
-    %.  (need item)
+    %.  u.item
     %~  add-review-item  stack-emit  (~(got by stacks) i.t.wire)
   ==
 ::
@@ -5986,7 +5807,7 @@
     ?+  a
       [~ state]
         %print-json
-      ~&  >  state+(state-to-json state)
+      ~&  >  state+state-to-json
       [~ state]
         [%import-account @ @]
       ::  :seer &noun [%import-account %codex 'pasted credentials or key']
@@ -6021,14 +5842,13 @@
   ~(add-stack-subs stack-emit stack)
 ::
 ++  state-to-json
-  |=  sat=_state
   ^-  json
   =/  reviews  all-reviews
   =/  revision  (head-revision reviews)
   %-  pairs:enjs:format
   :~  :+  %pubs
         %o
-      %+  roll  ~(tap by stacks.sat)
+      %+  roll  ~(tap by stacks.state)
       |=  [[nom=@tas stack=stack] out=(map @t json)]
       %+  ~(put by out)
         nom
@@ -6036,7 +5856,7 @@
   ::
       :+  %subs
         %o
-      %-  ~(rep by stack-subs.sat)
+      %-  ~(rep by stack-subs.state)
       |=  $:  [[who=@p nom=@tas] stack=stack]
               out=(map @t [%o (map @t json)])
           ==
@@ -6068,17 +5888,6 @@
   :~  review+(numb:enjs:format (lent reviews))
   ==
 ::
-++  create-item
-  |=  act=action
-  ^-  item
-  ?>  ?=(%new-item -.act)
-  (create-item:effects src.bol now.bol act)
-::
-++  create-stack
-  |=  [info=stack-info items=(map @tas item)]
-  ^-  stack
-  (create-stack:effects info items)
-::
 ::  +all-reviews: the review queue. rwkv order while +live-predictions
 ::  has scores, else sm-2.
 ::
@@ -6086,7 +5895,7 @@
   ^-  (list review)
   =/  r  (live-predictions |.((live-head live-revlog)))
   ?~  r  sm2-reviews
-  (rwkv-queue rwkv.state u.r all-cards sm2-reviews)
+  (rwkv-queue rwkv.state u.r (review-cards %all) sm2-reviews)
 ::
 ::  +head-revision: the revision of the first card in .reviews, the
 ::  review head; ~ when nothing is due. the review page and
@@ -6216,12 +6025,14 @@
   ?~  log  ~
   `(end [0 52] (sham (turn log head)))
 ::
-++  all-cards
+++  review-cards
+  |=  selection=?(%all %due)
   ^-  (list review)
   %-  zing
   %+  turn  ~(val by stacks)
   |=  =stack
-  %+  turn  ~(val by items.stack)
+  =/  selected  ?:(=(%due selection) review-items.stack items.stack)
+  %+  turn  ~(val by selected)
   |=  =item  [author.content.item name.stack name.item]
 ::
 ::  +rwkv-json: what the browser loader needs to run the engine.
@@ -6285,12 +6096,7 @@
 ::
 ++  sm2-reviews
   ^-  (list review)
-  =/  due=(list review)
-    %-  zing
-    %+  turn  ~(val by stacks)
-    |=  =stack
-    %+  turn  ~(val by review-items.stack)
-    |=  =item  [author.content.item name.stack name.item]
+  =/  due  (review-cards %due)
   ::  A timer can insert a card ahead of the one on screen in map
   ::  order. Keep shown cards first until answered, only while due.
   ::
@@ -6356,9 +6162,8 @@
   (div (mul base ppm) 1.000.000)
 ::
 ++  import-from-file
-  =<
   |=  px=path
-  =/  pax=path  (welp our-beak px)
+  =/  pax=path  (welp /(scot %p our.bol)/[q.byk.bol]/(scot %da now.bol) px)
   =/  name  `@t`+<:(flop pax)
   =/  id  (string-to-symbol (trip name))
   ?:  (~(has by stacks) id)  (fail-action %conflict %stack-id-in-use)
@@ -6367,7 +6172,35 @@
   =/  text  (clay-file-text pax)
   ?.  ?&((utf8-valid:ev name) (utf8-valid:ev text))
     (fail-action %invalid %invalid-utf8)
-  =/  items  (parse name (trip text))
+  =/  items
+    =/  stack-name  `@tas`name
+    %+  rust  (trip text)
+    %+  more  ;~(pose (just `@`10) (just `@`13))
+    ::  Only a blank line may omit the tab. A nonempty fragment
+    ::  left unconsumed makes +rust reject the whole file.
+    %-  punt
+    %+  cook
+      |=  [question=tape answer=tape wall]
+      ^-  (pair @tas item)
+      =/  front  (crip question)
+      =/  back  (crip answer)
+      =/  uid
+        %-  string-to-symbol
+        "{<(sham %seer our.bol front back eny.bol)>}"
+      :-  uid
+      %^  create-item:effects  src.bol  now.bol
+      :*  %new-item
+          our.bol
+          our.bol
+          stack-name
+          uid
+          front
+          [read=*rule:clay write=*rule:clay]
+          front
+          back
+      ==
+    =/  tab  (just `@`9)
+    ;~(plug (star prn) ;~(pfix tab (most tab (star prn))))
   ?~  items  (fail-action %invalid %invalid-import-row)
   =/  filtered  (murn u.items |*(a=(unit *) a))
   ::  Refuse here rather than acknowledge a self-poke that cannot fit.
@@ -6377,39 +6210,4 @@
   =<  abet
   %-  emit-action
   [%new-stack id name rows]
-  |%
-  ++  parse
-    |=  [stack-name=@tas input=tape]
-    |^  (rust input parser)
-    ++  parser
-      %+  more  ;~(pose (just `@`10) (just `@`13))
-      ::  Only a blank line may omit the tab. A nonempty fragment
-      ::  left unconsumed makes +rust reject the whole file.
-      %-  punt
-      %+  cook
-        |=  [question=tape answer=tape wall]
-        ^-  (pair @tas item)
-        =/  front  (crip question)
-        =/  back  (crip answer)
-        =/  uid
-          %-  string-to-symbol
-          "{<(sham %seer our.bol front back eny.bol)>}"
-        :-  uid
-        %-  create-item
-        =/  act
-          :*  %new-item
-              our.bol
-              our.bol
-              stack-name
-              uid
-              `@tas`front
-              [read=*rule:clay write=*rule:clay]
-              `@t`front
-              `@t`back
-          ==
-        `action`act
-      =/  tab  (just `@`9)
-      ;~(plug (star prn) ;~(pfix tab (most tab (star prn))))
-    --
-  --
 --

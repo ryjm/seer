@@ -1,6 +1,6 @@
 /?  309
 /-  *seer
-/+  *seer, *seer-json
+/+  *seer-json
 ::
 |_  =stack
 ::

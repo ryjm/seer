@@ -64,7 +64,7 @@
     info         [%.y info]
     name         filename.info
     last-update  last-modified.info
-    items        (~(uni by items) items.sta)
+    items        items
   ==
 ::
 ++  edit-item
@@ -167,12 +167,7 @@
         !=(0 back.op)
         !=(0 original-title.op)
     ==
-      %delete-card
-    ?&  (target-id-valid card.op %.n)
-        !=(0 original-title.op)
-        =(['' '' ''] [title.op front.op back.op])
-    ==
-      %queue-card
+      ?(%delete-card %queue-card)
     ?&  (target-id-valid card.op %.n)
         !=(0 original-title.op)
         =(['' '' ''] [title.op front.op back.op])
@@ -427,7 +422,7 @@
             =(review.need-fence review.u.provided)
         ==
       `%precondition-domain
-    =/  current  (~(get by versions) key.need-fence)
+    =/  current  seen.need-fence
     ?.  (fence-matches u.provided current)  `%stale-precondition
     ?.  =((entity-present key.need-fence stacks) ?~(current %.n present.u.current))
       `%unversioned-entity
@@ -473,16 +468,6 @@
   |=  [our=@p now=@da stacks=(map @tas stack) versions=(map entity-key entity-version) draft=proposal]
   ^-  plan-preview
   (validate-plan our now stacks versions (proposal-operations draft) preconditions.draft)
-::
-++  reference-json
-  |=  key=entity-key
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['kind' s+(scot %tas kind.key)]
-      ['owner' s+(scot %p owner.key)]
-      ['scope' s+(scot %tas scope.key)]
-      ['id' s+(scot %tas id.key)]
-  ==
 ::
 ++  text-json
   |=  text=(unit [title=@t front=@t back=@t])
@@ -546,7 +531,7 @@
   ?.  (gte max-bytes 1.024)
     (preview-envelope preview(reason %invalid-preview-limit) %.n ~ ~ (lent affected.preview) (lent diffs.preview))
   =.  max-bytes  (min 262.144 max-bytes)
-  =/  refs  (turn affected.preview reference-json)
+  =/  refs  (turn affected.preview key-json:ev)
   =/  diffs  (turn diffs.preview diff-json)
   =/  full  (preview-envelope preview %.y refs diffs 0 0)
   =/  body-bytes
@@ -618,7 +603,7 @@
   |=  fence=entity-precondition
   ^-  json
   %-  pairs:enjs:format
-  :~  ['ref' (reference-json key.fence)]
+  :~  ['ref' (key-json:ev key.fence)]
       ['version' ?~(seen.fence ~ (version-json:ev u.seen.fence))]
       ['content' b+content.fence]
       ['review' b+review.fence]
@@ -641,7 +626,7 @@
       ['reason' s+reason.receipt]
       ['effect' s+effect.receipt]
       ['authority' s+authority.receipt]
-      ['work_ref' ?~(work.receipt ~ (reference-json u.work.receipt))]
+      ['work_ref' ?~(work.receipt ~ (key-json:ev u.work.receipt))]
       ['attempt' ?~(attempt.receipt ~ (numb:enjs:format u.attempt.receipt))]
       ['plan_digest' ?~(plan.receipt ~ s+(scot %ux u.plan.receipt))]
       ['revision' (numb:enjs:format revision.receipt)]
@@ -655,21 +640,17 @@
 ++  receipt-envelope
   |=  [metadata=json before=(list json) after=(list json) omitted-before=@ud omitted-after=@ud]
   ^-  json
+  =/  omission
+    |=  [field=@t count=@ud]
+    ^-  json
+    %-  pairs:enjs:format
+    :~  ['field' s+field]
+        ['count' (numb:enjs:format count)]
+        ['reason' s+'byte-limit']
+    ==
   =/  omissions=(list json)  ~
-  =?  omissions  (gth omitted-after 0)
-    :-  %-  pairs:enjs:format
-        :~  ['field' s+'after']
-            ['count' (numb:enjs:format omitted-after)]
-            ['reason' s+'byte-limit']
-        ==
-    omissions
-  =?  omissions  (gth omitted-before 0)
-    :-  %-  pairs:enjs:format
-        :~  ['field' s+'before']
-            ['count' (numb:enjs:format omitted-before)]
-            ['reason' s+'byte-limit']
-        ==
-    omissions
+  =?  omissions  (gth omitted-after 0)   [(omission 'after' omitted-after) omissions]
+  =?  omissions  (gth omitted-before 0)  [(omission 'before' omitted-before) omissions]
   =/  details
     %-  pairs:enjs:format
     :~  ['before' [%a before]]
