@@ -99,7 +99,6 @@
   ?:  |(=('' location) (gth (met 3 location) 4.096))  ~
   =/  text  (trip location)
   ?:  ?|(=("https://" (scag 8 text)) =("http://" (scag 7 text)))  `location
-  ?:  =(~ text)  ~
   ?.  =('/' (snag 0 text))  ~
   =/  parsed  (parse-target base)
   ?~  parsed  ~
@@ -219,9 +218,8 @@
   ?~  parsed  ~
   u.parsed
 ::
-::  +provider-json: the first json object in a model reply, tolerating
-::  markdown fences and prose around it. a reply with no object is not
-::  an answer.
+::  +provider-json: accept one object. For prose or markdown fences,
+::  try the span from the first opening brace to the last closing brace.
 ::
 ++  provider-json
   |=  text=@t

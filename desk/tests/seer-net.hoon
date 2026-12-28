@@ -329,6 +329,7 @@
     (expect-eq !>(~) !>((provider-json:net 'no object here')))
     (expect-eq !>(~) !>((provider-json:net '[1,2,3]')))
     (expect-eq !>(~) !>((provider-json:net '{"unterminated": ')))
+    (expect-eq !>(~) !>((provider-json:net '{"answer":"one"} {"answer":"two"}')))
     (expect-eq !>(~) !>((get-string:net (fall (provider-json:net '{"answer": 5}') ~) 'answer')))
   ==
 --
