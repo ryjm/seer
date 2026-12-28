@@ -3609,12 +3609,6 @@
     =/  source  u.maybe-source
     ?.  ?&(active.source =(%working status.source) =(attempt.act attempt.source))
       (fail-action %blocked %attempt-fenced)
-    ?:  (gth (met 3 label.act) 240)
-      =.  contexts.state
-        (~(put by contexts.state) id.act source(status %failed, error 'source-too-large', updated-at now.bol))
-      (fail-action %blocked %source-too-large)
-    =.  label.source
-      ?:(=(0 (met 3 label.act)) label.source label.act)
     (accept-context source content.act %full final-locator.act ~ %web-text)
       %fail-context-source
     =/  maybe-source  (~(get by contexts.state) id.act)

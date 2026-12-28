@@ -4064,6 +4064,7 @@
     |=(row=json (json-field (json-field row 'work') 'redirects'))
   =/  html
     '<html><head><title>Moved</title><script>track()</script></head><body><h1>Title</h1><p>Hello &amp; welcome</p></body></html>'
+  =.  core  (do core [%rename-context-source %public 'Renamed during fetch'])
   =^  done  core  (on-arvo:core (request-wire %context %public 1) (finished 200 ~[['content-type' 'text/html; charset=utf-8']] html))
   =/  source  (~(got by contexts:(peek-ai core)) %public)
   =/  text  (snapshot-text core (need snapshot.source))
@@ -4085,6 +4086,7 @@
     (expect-eq !>('ok') !>((json-text next 'status')))
     (expect-eq !>(~[n+'1']) !>(hops))
     (expect-eq !>(`'https://example.com/moved') !>(external.job))
+    (expect-eq !>('Renamed during fetch') !>(label.source))
     (expect-eq !>(%ready) !>(status.source))
     (expect-eq !>('') !>(error.source))
     (expect-eq !>(%.y) !>(?=(^ (find "Title" text))))
