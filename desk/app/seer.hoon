@@ -643,13 +643,11 @@
   ++  on-fail   on-fail:def
   --
 ::  cards: list of outgoing moves
-::  stak:  the current stack
 ::  answer-fence: the head-revision a conditional answer cites; set only
 ::    by its route, so every other command runs without it
 ::  htmx-request: whether htmx sent the web request being answered
 ::
 =|  $:  cards=(list card)
-        stak=stack
         system-authorized=$~(%.n ?)
         operator-authorized=$~(%.n ?)
         form-fields=(map @t @t)
@@ -827,7 +825,7 @@
           stack-subs
         (~(del by stack-subs) [owner name.stack])
       ==
-    ~(update-review stack-emit stak)
+    update-review
   ::
   ++  update-stack  (save-stack %.y)
   ::  Answers and timer wakes are private even in their timing.
@@ -835,7 +833,6 @@
   ++  save-stack
     |=  publish=?
     ^+  this
-    =.  ..emit  this(stak stack)
     ?.  (~(has by stacks) name.stack)  this
     =.  stacks.state  (~(put by stacks) name.stack stack)
     (?:(publish emit-primary emit-local) [%update-stack our.bol stack])
@@ -845,7 +842,7 @@
     ^+  this
     ?:  =(due review-items.stack)  this
     =.  ..emit  (~(save-stack stack-emit stack(review-items due)) %.n)
-    ~(update-review stack-emit stak)
+    update-review
   ::
   ++  delete-item
     |=  item=@tas
@@ -858,19 +855,16 @@
       items  (~(del by items.stack) item)
       review-items  (~(del by review-items.stack) item)
     ==
-    ~(update-review stack-emit stak)
+    update-review
   ::
   ++  add-item
     |=  =item
     ^+  this
     =.  ..emit
       (emit-primary [%add-item our.bol name.stack item])
-    =.  ..emit
-    %~  update-stack  stack-emit
-    %=  stack
-      items  (~(uni by items.stack) (my ~[[name.item item]]))
-    ==
-    (~(add-review-item stack-emit stak) item)
+    =.  items.stack  (~(uni by items.stack) (my ~[[name.item item]]))
+    =.  ..emit  update-stack
+    (add-review-item item)
   ::
   ++  edit-item
     |=  =item
@@ -916,7 +910,7 @@
         items         (~(put by items.stack) name.item graded)
         review-items  (~(del by review-items.stack) name.item)
       ==
-    =.  ..emit  ~(update-review stack-emit stak)
+    =.  ..emit  update-review
     (emit schedule-card)
   ::
   ++  copy-stack
@@ -955,16 +949,17 @@
       review-items  reviews
       info          [%.y stack-info(owner our.bol)]
     ==
-  ::
-  ++  update-review
-    ^+  this
-    =/  reviews  all-reviews
-    =/  del  [%update-review (silt reviews)]
-    %-  emil
-    :~  [%give %fact ~[/seer-primary] %seer-primary-delta !>(del)]
-        [%give %fact ~[/seertile] %json !>((make-tile-json reviews))]
-    ==
   --
+::
+++  update-review
+  ^+  this
+  =/  reviews  all-reviews
+  =/  del  [%update-review (silt reviews)]
+  %-  emil
+  :~  [%give %fact ~[/seer-primary] %seer-primary-delta !>(del)]
+      [%give %fact ~[/seertile] %json !>((make-tile-json reviews))]
+  ==
+::
 ++  poke-sign-arvo
   |=  =sign-arvo
   ^-  (quip card _state)
@@ -2993,7 +2988,7 @@
   =<  abet
   =/  rows  ~(tap in parents)
   |-
-  ?~  rows  ~(update-review stack-emit stak)
+  ?~  rows  update-review
   =/  current  (~(get by stacks.state) i.rows)
   =.  ..emit
     ?~  current  (emit-primary [%delete-stack our.bol i.rows])
@@ -3188,7 +3183,7 @@
     ?~  their-stack  (fail-action %blocked %missing-stack)
     =<  abet
     =.  ..emit  (~(copy-stack stack-emit u.their-stack) keep-learned.act)
-    ~(update-review stack-emit stak)
+    update-review
       %answered-item
     ::  a refused conditional answer changes nothing, so check first
     ::
@@ -3240,7 +3235,7 @@
     %.  [item answer.act]
     %~  update-learn  stack-emit  stk
       %update-review
-    =<  abet  update-review:stack-emit
+    =<  abet  update-review
       %set-rwkv-config
     =*  cfg  config.act
     ?.  ?&  (in-unit-interval target.cfg)
@@ -3256,7 +3251,7 @@
         ==
       ~
     =.  rwkv.state  cfg
-    =<  abet  update-review:stack-emit
+    =<  abet  update-review
       %rwkv-predictions
     ?.  (levy ~(val by r.act) in-unit-interval)
       (fail-action %invalid %invalid-predictions)
@@ -3266,7 +3261,7 @@
       (fail-action %conflict %stale-artifact)
     =.  predictions.state  `[head.act artifact.act now.bol r.act]
     =.  ..emit  (emit (prediction-wait now.bol))
-    =<  abet  update-review:stack-emit
+    =<  abet  update-review
       %import
     ?:  =(who.act our.bol)  (fail-action %invalid %invalid-stack)
     =/  =wire  /import/(scot %p who.act)/[stack.act]
@@ -5941,7 +5936,7 @@
     [~ state]
   =.  predictions.state  ~
   ?.  ?&(enabled.rwkv.state =(`head.u.pred (live-head live-revlog)))  [~ state]
-  =<  abet  update-review:stack-emit
+  =<  abet  update-review
 ::
 ::  +live-predictions: the stored scores while rwkv is on and they are
 ::  fresh: made by the configured artifact less than +rwkv-max-age ago,
