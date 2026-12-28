@@ -3677,18 +3677,14 @@
     =.  shared-context.state
       %+  ~(put by shared-context.state)  pax.act
       [file-rev label file-mark (met 3 content)]
-    =/  manifest-rev=@ud  +(shared-manifest-rev.state)
-    =.  shared-manifest-rev.state  manifest-rev
-    [~ state]
+    [~ state(shared-manifest-rev +(shared-manifest-rev.state))]
       %unshare-clay-context
     ?.  =(our.bol src.bol)  [~ state]
     =/  old  (~(get by shared-context.state) pax.act)
     ?~  old  [~ state]
     =.  shared-context.state
       (~(del by shared-context.state) pax.act)
-    =/  manifest-rev=@ud  +(shared-manifest-rev.state)
-    =.  shared-manifest-rev.state  manifest-rev
-    [~ state]
+    [~ state(shared-manifest-rev +(shared-manifest-rev.state))]
       %ask-card
     ?:  ?|  =(0 (met 3 prompt.act))
             (~(has by questions.state) id.act)
@@ -5672,9 +5668,11 @@
           %arvo
           %b
           %wait
-          (add now.bol ~s45)
+          (add now.bol manifest-window)
       ==
   ==
+::
+++  manifest-window  ~s45
 ::
 ++  manifest-deadline
   |=  who=@p
@@ -5682,7 +5680,7 @@
   =/  existing  (~(get by remote-manifests.state) who)
   ?~  existing  ~
   ?.  ?&(=(0 rev.u.existing) !=(*@da at.u.existing))  ~
-  `(add at.u.existing ~s45)
+  `(add at.u.existing manifest-window)
 ::
 ++  leave-manifest
   |=  who=@p
