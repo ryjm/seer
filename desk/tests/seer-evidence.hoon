@@ -224,7 +224,6 @@
 ++  test-citations-anchor-to-quoted-bytes
   =/  first  published
   =/  id  (need snapshot.source.first)
-  =/  sources  (~(put by *(map @tas context-source)) %note source.first)
   =/  refreshed
     (publish-snapshot:ev ~zod fixed-now source.first 'abc abc' %full 'local note' ~ %note store.first)
   =/  twice  (need snapshot.source.refreshed)

@@ -1,7 +1,7 @@
 ::  Cloze deletions: the parser, and what the review page sends before
 ::  and after the learner asks for the answer.
 /-  *seer
-/+  *test, cloze=seer-cloze, effects=seer-effects
+/+  *test, cloze=seer-cloze, effects=seer-effects, net=seer-net
 /=  sim  /tests/seer
 |%
 ++  check
@@ -87,14 +87,6 @@
           '&question-id=q1&owner=~zod&stack=s1&item=quasar-id&return='  return
       ==
     -:(send:sim +.first owner:sim %'POST' '/apps/seer/actions/delete-card-question' ~ `(as-octs:mimes:html body))
-  =/  pushed
-    |=  payload=simple-payload:http
-    ^-  (unit @t)
-    =/  heads  headers.response-header.payload
-    |-  ^-  (unit @t)
-    ?~  heads  ~
-    ?:  =('HX-Push-Url' key.i.heads)  `value.i.heads
-    $(heads t.heads)
   =/  kept  (delete (cat 3 'review%2F' revision))
   =/  stale  (delete 'review%2F0v1')
   ;:  weld
@@ -102,8 +94,8 @@
     (contains before "hx-push-url=\"false\"" %.y)
     (contains (trip q:(need data.kept)) "NebulaXYZ" %.y)
     (contains (trip q:(need data.stale)) "NebulaXYZ" %.n)
-    (expect-eq !>(``@t`'/apps/seer/review') !>((pushed kept)))
-    (expect-eq !>(``@t`'/apps/seer/review') !>((pushed stale)))
+    (expect-eq !>(``@t`'/apps/seer/review') !>((header:net headers.response-header.kept 'HX-Push-Url')))
+    (expect-eq !>(``@t`'/apps/seer/review') !>((header:net headers.response-header.stale 'HX-Push-Url')))
   ==
 ++  test-review-ordinary
   ^-  tang

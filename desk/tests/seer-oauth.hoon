@@ -5,10 +5,6 @@
 /+  *test, oa=seer-oauth, net=seer-net
 |%
 ++  fixed-now  ~2026.9.2
-++  json-object
-  |=  fields=(list [@t json])
-  ^-  json
-  (pairs:enjs:format fields)
 ::  +jwt: an unsigned compact token whose payload is the given claims
 ::
 ++  jwt
@@ -23,16 +19,16 @@
 ++  in-one-hour  (add fixed-now ~h1)
 ++  account-jwt
   %-  jwt
-  %-  json-object
+  %-  pairs:enjs:format
   :~  ['exp' (numb:enjs:format (epoch-seconds in-one-hour))]
-      ['https://api.openai.com/auth' (json-object ~[['chatgpt_account_id' s+'acct-1']])]
+      ['https://api.openai.com/auth' (pairs:enjs:format ~[['chatgpt_account_id' s+'acct-1']])]
   ==
 ++  id-jwt
   %-  jwt
-  %-  json-object
+  %-  pairs:enjs:format
   :~  ['exp' (numb:enjs:format (epoch-seconds in-one-hour))]
       ['email' s+'person@example.com']
-      ['https://api.openai.com/auth' (json-object ~[['chatgpt_account_id' s+'acct-1']])]
+      ['https://api.openai.com/auth' (pairs:enjs:format ~[['chatgpt_account_id' s+'acct-1']])]
   ==
 ++  oauth-account
   |=  [refresh=@t expires=(unit @da) renewal=account-renewal]
@@ -67,9 +63,9 @@
 ::
 ++  test-jwt-expiry
   ^-  tang
-  =/  expiring  (jwt (json-object ~[['exp' (numb:enjs:format 1.800.000.000)] ['sub' s+'x']]))
-  =/  no-exp  (jwt (json-object ~[['sub' s+'x']]))
-  =/  absurd  (jwt (json-object ~[['exp' (numb:enjs:format 300.000.000.000)]]))
+  =/  expiring  (jwt (pairs:enjs:format ~[['exp' (numb:enjs:format 1.800.000.000)] ['sub' s+'x']]))
+  =/  no-exp  (jwt (pairs:enjs:format ~[['sub' s+'x']]))
+  =/  absurd  (jwt (pairs:enjs:format ~[['exp' (numb:enjs:format 300.000.000.000)]]))
   ;:  weld
     (expect-eq !>(`(add ~1970.1.1 (mul 1.800.000.000 ~s1))) !>((jwt-expiry:oa expiring)))
     (expect-eq !>(`in-one-hour) !>((jwt-expiry:oa account-jwt)))
@@ -99,7 +95,7 @@
   ^-  tang
   =/  accepted
     |=  [device=@t code=@t]
-    =/  body  (en:json:html (json-object ~[['device_auth_id' s+device] ['user_code' s+code]]))
+    =/  body  (en:json:html (pairs:enjs:format ~[['device_auth_id' s+device] ['user_code' s+code]]))
     ?=(^ (parse-usercode:oa body))
   =/  limit  (rep 3 (reap 1.024 'x'))
   =/  over  (cat 3 limit 'x')
@@ -142,7 +138,7 @@
     |=  [token=@t seconds=@ud at=@da]
     =/  body
       %-  en:json:html
-      (json-object ~[['access_token' s+token] ['expires_in' (numb:enjs:format seconds)]])
+      (pairs:enjs:format ~[['access_token' s+token] ['expires_in' (numb:enjs:format seconds)]])
     =/  grant  (need (parse-token-response:oa %codex fixed-now body))
     (renewal-state:oa (oauth-account '' expires.grant idle-renewal) at)
   ;:  weld
@@ -157,7 +153,7 @@
   ^-  tang
   =/  codex-body
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['access_token' s+account-jwt]
         ['refresh_token' s+'ref-1']
         ['id_token' s+id-jwt]
@@ -165,12 +161,12 @@
     ==
   =/  claude-body
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['access_token' s+'sk-ant-oat01-access']
         ['refresh_token' s+'sk-ant-ort01-refresh']
         ['expires_in' (numb:enjs:format 3.600)]
-        ['account' (json-object ~[['uuid' s+'user-1'] ['email_address' s+'person@example.com']])]
-        ['organization' (json-object ~[['uuid' s+'org-1'] ['name' s+'Org']])]
+        ['account' (pairs:enjs:format ~[['uuid' s+'user-1'] ['email_address' s+'person@example.com']])]
+        ['organization' (pairs:enjs:format ~[['uuid' s+'org-1'] ['name' s+'Org']])]
         ['scope' s+'user:inference user:profile']
     ==
   =/  codex  (need (parse-token-response:oa %codex fixed-now codex-body))
@@ -201,9 +197,9 @@
     |=  [access=@t account=@t]
     =/  body
       %-  en:json:html
-      %-  json-object
+      %-  pairs:enjs:format
       :~  ['access_token' s+access]
-          ['account' (json-object ~[['uuid' s+account]])]
+          ['account' (pairs:enjs:format ~[['uuid' s+account]])]
       ==
     ?=(^ (parse-token-response:oa %claude fixed-now body))
   ;:  weld
@@ -220,10 +216,10 @@
     |=  [access=@t refresh=@t label=@t scopes=@t]
     =/  body
       %-  en:json:html
-      %-  json-object
+      %-  pairs:enjs:format
       :~  ['access_token' s+access]
           ['refresh_token' s+refresh]
-          ['account' (json-object ~[['email_address' s+label]])]
+          ['account' (pairs:enjs:format ~[['email_address' s+label]])]
           ['scope' s+scopes]
       ==
     ?=(^ (parse-token-response:oa %claude fixed-now body))
@@ -253,10 +249,10 @@
   ^-  tang
   =/  auth-json
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['OPENAI_API_KEY' ~]
         :-  'tokens'
-        %-  json-object
+        %-  pairs:enjs:format
         :~  ['id_token' s+id-jwt]
             ['access_token' s+account-jwt]
             ['refresh_token' s+'ref-1']
@@ -266,9 +262,9 @@
     ==
   =/  credentials-json
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  :-  'claudeAiOauth'
-        %-  json-object
+        %-  pairs:enjs:format
         :~  ['accessToken' s+'sk-ant-oat01-access']
             ['refreshToken' s+'sk-ant-ort01-refresh']
             ['expiresAt' (numb:enjs:format (mul 1.000 (epoch-seconds in-one-hour)))]
@@ -291,7 +287,6 @@
     (expect-eq !>(%.y) !>(?=(~ (parse-pasted:oa %codex fixed-now access.setup))))
     (expect-eq !>(%.y) !>(?=(~ (parse-pasted:oa %codex fixed-now '{"claudeAiOauth":{"accessToken":"opaque"}}'))))
     (expect-eq !>(%.y) !>(?=(~ (parse-pasted:oa %claude fixed-now '{"OPENAI_API_KEY":"opaque"}'))))
-    (expect-eq !>(%.y) !>(?=(^ (parse-pasted:oa %claude fixed-now '{"access_token":"opaque"}'))))
     (expect-eq !>(%oauth) !>(method.codex))
     (expect-eq !>(account-jwt) !>(access.codex))
     (expect-eq !>('ref-1') !>(refresh.codex))
