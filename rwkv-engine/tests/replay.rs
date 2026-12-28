@@ -4,6 +4,8 @@
 //!
 //! Needs RWKV_WEIGHTS, the weights.bin of tools/build-rwkv-artifact.
 
+mod fixtures;
+
 use rwkv_engine::seer;
 use rwkv_engine::Engine;
 use serde_json::json;
@@ -11,14 +13,8 @@ use serde_json::Value;
 
 const MINUTE: i64 = 60_000;
 
-fn weights() -> Vec<u8> {
-    let path = std::env::var("RWKV_WEIGHTS")
-        .expect("RWKV_WEIGHTS: path to weights.bin from tools/build-rwkv-artifact");
-    std::fs::read(path).expect("read weights")
-}
-
 fn fresh() -> seer::Replay {
-    seer::Replay::new(Engine::load(&weights()).expect("load weights"))
+    seer::Replay::new(Engine::load(&fixtures::weights()).expect("load weights"))
 }
 
 /// The fixture revlog's events, in answer order.
@@ -156,7 +152,7 @@ fn a_rejected_input_leaves_the_last_replay() {
 
 #[test]
 fn prediction_rejects_nonfinite_recall_instead_of_emitting_null() {
-    let mut weights = weights();
+    let mut weights = fixtures::weights();
     // The int8 projection has four row scales followed by 128 codes per row.
     // All weights are finite, but summing the first logit overflows.
     let name = b"p_linear.weight";

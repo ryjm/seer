@@ -285,8 +285,8 @@ mod tests {
         let inputs: Vec<f32> = LIBM.iter().map(|&(input, _)| f32::from_bits(input)).collect();
         let common: Vec<f32> = (-340..340).map(|step| step as f32 * 0.257).collect();
         for values in [&inputs[..], &common[..]] {
-            for length in [0, 1, 3, 4, 7, 16, 64, values.len()] {
-                for chunk in values.chunks(length.max(1)) {
+            for length in [1, 3, 4, 7, 16, 64, values.len()] {
+                for chunk in values.chunks(length) {
                     let mut got = chunk.to_vec();
                     exp_in_place(&mut got);
                     for (got, x) in got.iter().zip(chunk) {
