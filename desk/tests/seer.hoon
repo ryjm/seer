@@ -818,7 +818,7 @@
       sup  (~(put by *bitt:gall) ~[/gall/sys/req/[(scot %p ~nec)]/seer] ~nec /http-response/blob)
     ==
   =/  hood=bowl:gall      %*(. bol sap /gall/hood)
-  =/  cli=bowl:gall       %*(. (eyre-bowl ~zod 'blob') sap /gall/seer-cli)
+  =/  dojo=bowl:gall      %*(. (eyre-bowl ~zod 'blob') sap /gall/dojo)
   =/  unwatched=bowl:gall  %*(. bol src guest-id, sap ~)
   =/  elsewhere=bowl:gall  (eyre-bowl guest-id 'other')
   =/  channel=bowl:gall
@@ -839,12 +839,12 @@
     (expect-success (watch (eyre-bowl guest-id 'blob')))
     (expect-success (watch (eyre-bowl ~nec 'blob')))
     (expect-fail (poke hood))
-    (expect-fail (poke cli))
+    (expect-fail (poke dojo))
     (expect-fail (poke remote))
     (expect-fail (poke unwatched))
     (expect-fail (poke elsewhere))
     (expect-fail (watch hood))
-    (expect-fail (watch cli))
+    (expect-fail (watch dojo))
     (expect-fail (watch remote))
     (expect-fail (watch unwatched))
     (expect-fail (watch elsewhere))

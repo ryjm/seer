@@ -2760,7 +2760,6 @@
       ?|  =(/gall/hood sap.bol)
           =(/gall/dojo sap.bol)
           =(/gall/seer sap.bol)
-          =(/gall/seer-cli sap.bol)
           =(/dill sap.bol)
       ==
   ==
