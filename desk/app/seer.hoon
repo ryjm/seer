@@ -364,7 +364,7 @@
           [cards this]
             [%import @ @ ~]
           =/  name  i.t.t.wire
-          ?+  p.cage.sign  ~|([%seer-cli-bad-sub-mark wire p.cage.sign] !!)
+          ?+  p.cage.sign  ~|([%seer-bad-sub-mark wire p.cage.sign] !!)
               %seer-primary-delta
             =^  cards  state
               %:  apply-remote-delta:sc

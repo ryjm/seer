@@ -73,8 +73,6 @@ The installed tool definitions and implementation determine current behavior. Do
 - Browser interface at `/apps/seer`
 - Landscape tile that opens `/apps/seer`
 
-The repository retains the historical `%seer-cli` source for reference. The CLI is not in `desk.bill` because its terminal renderer does not support Zuse 408.
-
 ## Install from source
 
 Create and mount a desk from the ship Dojo:
@@ -160,10 +158,11 @@ its pier directory. Then reset the agent:
 **This permanently deletes Seer's state, subscriptions, and provider
 accounts.** Sign in again afterward.
 
-`%seer-cli` keeps an untagged state without migrations. If it is running
-and its state shape changes, its reload fails with
-`seer-cli-state-shape-changed`; after the same backup, run
-`|nuke %seer-cli, =hard &` and then `|revive %seer`.
+Earlier versions kept the source of a terminal agent, `%seer-cli`, which this
+version removes. Clay rebuilds every running agent of a desk on commit, so a
+ship that still runs `%seer-cli` must stop it before taking this version:
+`|rein %seer [| %seer-cli]`, then `|nuke %seer-cli, =hard &` to delete its
+state.
 
 Run the desk tests from the Dojo. They drive real Hoon state transitions for
 same-shape reloads, saved-state migrations, SM-2 scheduling, conditional review answers, bounded reads, atomic plans and receipts,
