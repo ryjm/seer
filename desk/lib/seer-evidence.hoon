@@ -675,7 +675,6 @@
   ?~  snapshot  `%purged
   ?.  ?&  =(source.entry source.u.snapshot)
           =(scope.u.source scope.u.snapshot)
-          (scope-applies scope.u.snapshot scope.request.packet)
           =(owner.u.snapshot owner.work.request.packet)
       ==
     `%out-of-scope

@@ -76,6 +76,8 @@
   =/  revoked  (~(put by sources) %note archived(egress ~, policy-revision 2))
   =/  old-id  (need snapshot.source.first)
   =/  old  (~(got by snapshots.store.refreshed) old-id)
+  =/  other  old(scope [%capture %other])
+  =/  moved  store.refreshed(snapshots (~(put by snapshots.store.refreshed) old-id other))
   =/  purged
     store.refreshed(snapshots (~(put by snapshots.store.refreshed) old-id old(available %.n)))
   =/  unavailable  (packet-projection:ev packet.built sources purged 32.768)
@@ -91,6 +93,8 @@
     (expect-eq !>((field original 'canonical_prompt')) !>((field archived-only 'canonical_prompt')))
     (expect-eq !>((field original 'canonical_prompt')) !>((field historical 'canonical_prompt')))
     (expect-eq !>(~) !>((packet-egress-error:ev packet.built sources store.refreshed)))
+    (expect-eq !>(`%out-of-scope) !>((packet-egress-error:ev packet.built(scope.request scope.other) sources store.refreshed)))
+    (expect-eq !>(`%out-of-scope) !>((packet-egress-error:ev packet.built sources moved)))
     (expect-eq !>(`%egress-denied) !>((packet-egress-error:ev packet.built revoked store.refreshed)))
     (expect-eq !>([%s 'purged']) !>((field unavailable 'blocked_reason')))
     (expect-eq !>(~) !>((field unavailable 'canonical_prompt')))
