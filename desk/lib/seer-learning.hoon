@@ -675,12 +675,11 @@
 ::
 ++  purge-snapshots
   |=  [ids=(set @ux) evidence=evidence-state store=learning-state]
-  ^-  [evidence=evidence-state store=learning-state cleared=(set @ux)]
+  ^-  [evidence=evidence-state store=learning-state]
   =/  remaining  ~(tap in ids)
-  =/  cleared=(set @ux)  ~
-  =/  changed
+  =.  evidence
     |-
-    ?~  remaining  [evidence cleared]
+    ?~  remaining  evidence
     =/  snapshot  (~(get by snapshots.evidence) i.remaining)
     ?~  snapshot  $(remaining t.remaining)
     ?.  available.u.snapshot  $(remaining t.remaining)
@@ -689,7 +688,6 @@
     =/  text  (~(get by blobs.evidence) blob)
     =.  snapshots.evidence
       (~(put by snapshots.evidence) i.remaining u.snapshot(available %.n))
-    =.  cleared  (~(put in cleared) i.remaining)
     ?:  (gth refs 1)
       =.  blob-refs.evidence  (~(put by blob-refs.evidence) blob (dec refs))
       $(remaining t.remaining)
@@ -698,8 +696,6 @@
     =.  stored-bytes.evidence
       (sub stored-bytes.evidence (min stored-bytes.evidence ?~(text 0 (met 3 u.text))))
     $(remaining t.remaining)
-  =.  evidence  -.changed
-  =.  cleared  +.changed
   ::  Match the requested IDs, including already-purged dependencies, so
   ::  replay also clears any dependent generated text retained elsewhere.
   =/  artifacts  ~(tap by artifacts.store)
@@ -720,7 +716,7 @@
   =.  store  next-store
   =/  packets  ~(tap by packets.evidence)
   |-
-  ?~  packets  [evidence store cleared]
+  ?~  packets  [evidence store]
   =/  packet  q.i.packets
   =/  deps  (packet-snapshots packet)
   ?:  ?=(~ (~(int in deps) ids))  $(packets t.packets)
