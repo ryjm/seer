@@ -1951,6 +1951,7 @@
 ::  scripts and styles every page shares, most of the text of a page. so
 ::  its responses keep only the title there. a cache must not hand one of
 ::  those to a tab loading the page, so a page varies on htmx's header.
+::  the doctype keeps a browser out of quirks mode.
 ::
 ++  page-response
   |=  doc=manx
@@ -1958,10 +1959,8 @@
   =?  doc  &(htmx-request ?=(^ c.doc))
     =*  head  i.c.doc
     doc(i.c head(c (skim c.head |=(=manx =(%title n.g.manx)))))
-  =/  payload  (manx-response:gen doc)
-  =.  headers.response-header.payload
-    [['vary' 'HX-Request'] headers.response-header.payload]
-  payload
+  :-  [200 ~[['vary' 'HX-Request'] ['content-type' 'text/html']]]
+  `(as-octt:mimes:html (weld "<!doctype html>" (en-xml:html doc)))
 ::
 ++  get-arg
   |=  [args=(list [k=@t v=@t]) key=@t]

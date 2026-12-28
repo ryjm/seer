@@ -5264,7 +5264,8 @@
 ::
 ::  a page answers htmx with only the title in its head, and is otherwise
 ::  the page any other request gets. both vary on the header htmx sends,
-::  so a cache never hands a tab the one without scripts and styles
+::  so a cache never hands a tab the one without scripts and styles. both
+::  open with the doctype, so a browser lays the page out in standards mode
 ::
 ++  test-htmx-page-head
   ^-  tang
@@ -5293,9 +5294,11 @@
   ^-  tang
   =/  full  (page method url body ~)
   =/  swap  (page method url body ~[['hx-request' 'true']])
+  =/  start  "<!doctype html><html lang=\"en\"><head>"
   ;:  weld
     (expect-eq !>([%.y %.y]) !>([?=(^ (find "<style" head.full)) ?=(^ (find "<script" head.full))]))
-    (expect-eq !>("<html lang=\"en\"><head><title>Seer</title></head>") !>(head.swap))
+    (expect-eq !>(start) !>((scag (lent start) head.full)))
+    (expect-eq !>((weld start "<title>Seer</title></head>")) !>(head.swap))
     (expect-eq !>(rest.full) !>(rest.swap))
     (expect-eq !>([`'HX-Request' `'HX-Request']) !>([vary.full vary.swap]))
   ==

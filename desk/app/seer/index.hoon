@@ -2655,6 +2655,8 @@
                  list-style-position: inside;
                  padding: 1rem 1.2rem;
                }
+               /* A reveal stacks its children with no gap of their own. */
+               details.reveal > form { margin-bottom: 1rem; }
                .key-hint {
                  border: 1px solid var(--line);
                  border-radius: var(--r-control);
