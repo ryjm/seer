@@ -4,7 +4,7 @@
 ::
 /-  *seer
 |%
-+$  target  [secure=? host=@t port=(unit @ud) path=@t]
++$  target  [secure=? host=@t port=(unit @ud)]
 +$  provider-result
   $:  text=(unit @t)
       usage=(unit @ud)
@@ -61,8 +61,8 @@
   ^-  (list @t)
   (rash (lower host) (more dot (cook crip (star ;~(less dot next)))))
 ::
-::  +parse-target: scheme, host, optional port, and the request path with
-::  its query. userinfo, ipv6 brackets, and other schemes fail to parse.
+::  +parse-target: scheme, host and optional port. userinfo, ipv6
+::  brackets, and other schemes fail to parse.
 ::
 ++  parse-target
   |=  url=@t
@@ -75,9 +75,6 @@
   ?~  secure  ~
   =/  rest  (slag ?:(u.secure 8 7) text)
   =/  authority  (scag (fall (find "/" rest) (lent rest)) rest)
-  =/  path  (slag (lent authority) rest)
-  =?  path  ?&(=(~ path) !=(~ (find "?" authority)))
-    (weld "/" (slag (fall (find "?" authority) 0) authority))
   =.  authority  (scag (fall (find "?" authority) (lent authority)) authority)
   ?:  |(?=(~ authority) !=(~ (find "@" authority)) !=(~ (find "[" authority)))  ~
   =/  parsed-authority=(unit [host=@t port=(unit @ud)])
@@ -88,7 +85,7 @@
   =/  port=(unit @ud)  port.u.parsed-authority
   ?.  (levy host |=(ch=@ ?|(&((gte ch 'a') (lte ch 'z')) &((gte ch 'A') (lte ch 'Z')) &((gte ch '0') (lte ch '9')) =(ch '-') =(ch '.'))))
     ~
-  `[u.secure (lower (crip host)) port (crip ?~(path "/" path))]
+  `[u.secure (lower (crip host)) port]
 ::
 ::  +resolve-redirect: // inherits the scheme, / the whole origin.
 ::  +take-fetch checks the destination after resolution.
