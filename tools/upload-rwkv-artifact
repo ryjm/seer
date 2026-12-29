@@ -90,7 +90,7 @@ for i in "${!files[@]}"; do
   cp -f "$dir/$name" "$snap/$name"
   [ -s "$snap/$name" ] || { echo "empty $dir/$name: rebuild the artifact" >&2; exit 1; }
   hashes[i]=$(sha256 "$snap/$name")
-  if [[ $name != manifest.json ]]; then checks+=("$name" "${hashes[i]}"); fi
+  checks+=("$name" "${hashes[i]}")
 done
 exec 8<&-
 # Read the same named fields as the loader. A digest elsewhere in the
@@ -106,6 +106,7 @@ try {
 }
 for (let i = 0; i < checks.length; i += 2) {
   const name = checks[i];
+  if (name === "manifest.json") continue;
   const digest = name === "engine.wasm" ? manifest?.engine?.sha256
     : name === "weights.bin" ? manifest?.weights?.sha256
     : manifest?.files?.[name];
@@ -116,17 +117,55 @@ for (let i = 0; i < checks.length; i += 2) {
 }
 NODE
 
+store_request() {
+  # --disable must come first to keep curl from reading a config file
+  printf 'Cookie: %s\n' "$SEER_COOKIE" |
+    curl --disable "${transport[@]}" --silent --show-error --write-out '\n%{http_code}' \
+      --header @- "$@"
+}
+
+out=$(store_request --request GET "$ship/apps/seer/rwkv")
+status=${out##*$'\n'}
+case $status in
+  200)
+    SEER_COOKIE= node -e '
+      const fs = require("node:fs");
+      const [snap, ...files] = process.argv.slice(1);
+      let store;
+      try { store = JSON.parse(fs.readFileSync(0, "utf8")); } catch {}
+      const { used, cap, remaining, blobs } = store ?? {};
+      if (![used, cap, remaining].every(n => Number.isSafeInteger(n) && n >= 0)
+          || remaining !== cap - used || !Array.isArray(blobs)
+          || !blobs.every(sha => typeof sha === "string" && /^[a-f0-9]{64}$/i.test(sha))) {
+        fs.writeSync(2, "invalid store preflight response\n");
+        process.exit(1);
+      }
+      const present = new Set(blobs.map(sha => sha.toLowerCase()));
+      let additional = 0;
+      for (let i = 0; i < files.length; i += 2) {
+        const sha = files[i + 1];
+        if (present.has(sha)) continue;
+        present.add(sha);
+        additional += fs.statSync(`${snap}/${files[i]}`).size;
+      }
+      if (additional > remaining) {
+        fs.writeSync(2, `store-full: need ${additional} bytes, ${remaining} remaining\n`);
+        process.exit(1);
+      }
+    ' "$snap" "${checks[@]}" <<<"${out%$'\n'*}"
+    ;;
+  404|405) ;; # Older stores only support blob routes.
+  *) echo "store preflight refused: HTTP $status" >&2; exit 1 ;;
+esac
+
 # the error codes the ship's store answers a refused PUT with
 known='"code": *"(invalid-sha256|hash-mismatch|unsupported-type|store-full)"'
 for i in "${!files[@]}"; do
   entry=${files[i]}
   name=${entry%%|*}
   sha=${hashes[i]}
-  # --disable must come first to keep curl from reading a config file
-  out=$(printf 'Cookie: %s\n' "$SEER_COOKIE" |
-    curl --disable "${transport[@]}" --silent --show-error --write-out '\n%{http_code}' \
-      --request PUT --header @- --header "Content-Type: ${entry#*|}" \
-      --data-binary "@$snap/$name" "$ship/apps/seer/rwkv/$sha")
+  out=$(store_request --request PUT --header "Content-Type: ${entry#*|}" \
+    --data-binary "@$snap/$name" "$ship/apps/seer/rwkv/$sha")
   status=${out##*$'\n'}
   case $status in
     201) echo "stored   $name /apps/seer/rwkv/$sha" ;;

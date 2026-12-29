@@ -1089,8 +1089,21 @@
     p.result
   ::
       %'DELETE'
-    ?.  ?=([[~ [%apps %seer %rwkv %unreferenced ~]] ~] request-line)
+    ?.  ?=([[~ [%apps %seer %rwkv @t ~]] ~] request-line)
       (respond-payload eyre-id [[405 ~] ~])
+    =/  seg  i.t.t.t.site.request-line
+    ?.  =(%unreferenced seg)
+      =/  refuse
+        |=  [status=@ud code=@t]
+        (respond-payload eyre-id (json-status status (error-json code seg)))
+      =/  sha  (rwkv-blob-sha seg)
+      ?~  sha  (refuse 400 'invalid-sha256')
+      =/  blob  (~(get by rwkv-blobs.state) u.sha)
+      ?~  blob  (refuse 404 'not-found')
+      ?:  =(sha artifact-hash.rwkv.state)  (refuse 409 'active-manifest')
+      ?.  =(%'application/json' type.u.blob)  (refuse 409 'not-a-manifest')
+      =.  rwkv-blobs.state  (~(del by rwkv-blobs.state) u.sha)
+      (respond-payload eyre-id [[204 ~] ~])
     =/  kept  (rwkv-retained rwkv-blobs.state artifact-hash.rwkv.state)
     ?~  kept
       (respond-payload eyre-id (json-status 409 (error-json 'invalid-manifest' 'rwkv')))
@@ -1189,6 +1202,21 @@
     (js-response:gen (as-octs:mimes:html rwkv-loader-src))
   ::  the rwkv store; on-poke answers anyone but the owner with 403. a
   ::  cached copy is reused only under the same session cookie
+  ::
+      [[~ [%apps %seer %rwkv ~]] ~]
+    =/  used  (rwkv-store-bytes rwkv-blobs.state)
+    =/  blobs
+      %+  turn  ~(tap by rwkv-blobs.state)
+      |=  [sha=@ux *]
+      [%s (crip ((x-co:co 64) sha))]
+    %+  respond-payload  eyre-id
+    %-  json-response:gen
+    %-  pairs:enjs:format
+    :~  ['used' (numb:enjs:format used)]
+        ['cap' (numb:enjs:format rwkv-store-cap)]
+        ['remaining' (numb:enjs:format (sub rwkv-store-cap used))]
+        ['blobs' [%a blobs]]
+    ==
   ::
       [[~ [%apps %seer %rwkv @t ~]] ~]
     =/  blob  (biff (rwkv-blob-sha i.t.t.t.site.request-line) ~(get by rwkv-blobs.state))
@@ -3191,6 +3219,14 @@
       revision  revision.operating.state
       effect
         ?:  ?=([~ %outcome-unknown *] failure)  %unknown
+        ?:  ?&  ?=(%cancel-work -.payload.cmd)
+                ?=(?(%question %change) kind.work.payload.cmd)
+                ?=(~ failure)
+                ?=(^ job)
+                =(%unknown effect.u.job)
+                =(%running execution:(~(got by jobs.operating.original) work.payload.cmd))
+            ==
+          %unknown
         ?:  (lien keys |=(key=entity-key ?=(?(%card %stack) kind.key)))  %committed
         ?:  ?=(?(%stage-card %propose-change %finish-change) -.payload.cmd)  ?~(failure %staged %none)
         %none

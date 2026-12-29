@@ -122,7 +122,7 @@ test("refuses to start without a cookie or a complete artifact, and stops on a r
     assert.equal(stored.size, 0, "nothing uploaded before every file is present");
     const stranger = await upload([ship, dir], { SEER_COOKIE: "urbauth-~nec=0v2" });
     assert.equal(stranger.code, 1);
-    assert.match(stranger.stderr, /LICENSE refused: HTTP 403/);
+    assert.match(stranger.stderr, /preflight refused: HTTP 403/);
     assert.equal(stored.size, 0);
   });
 });
@@ -186,17 +186,47 @@ test("upload holds a reader lock for copying and releases it before the first PU
     'flock -n -s "$OUT" true || exit 44',
     'PATH="$ORIGINAL_PATH" exec cp "$@"',
   ].join("\n"), { mode: 0o755 });
+  const out = await stubUpload(dir, "404");
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout.match(/^stored /gm)?.length, 8);
+});
+
+async function stubUpload(dir, preflight) {
   writeFileSync(join(dir, "curl"), [
     "#!/usr/bin/env bash",
     'flock -n -x "$OUT" true || exit 45',
-    'cat >/dev/null',
-    'printf "\\n201"',
+    'read -r header',
+    '[[ $1 == --disable && $header == "Cookie: $SEER_COOKIE" ]] || exit 46',
+    'if [[ "$*" == *"--request GET"* && ${!#} == */apps/seer/rwkv ]]; then',
+    '  printf "%s" "$PREFLIGHT"',
+    'else',
+    '  touch "$OUT/put"',
+    '  printf "\\n201"',
+    'fi',
   ].join("\n"), { mode: 0o755 });
   const out = await upload(["http://[::1]", dir], {
     SEER_COOKIE: cookie, OUT: dir, PATH: dir + ":" + process.env.PATH, ORIGINAL_PATH: process.env.PATH,
-  });
-  assert.equal(out.code, 0, out.stderr);
-  assert.equal(out.stdout.match(/^stored /gm)?.length, 8);
+    PREFLIGHT: preflight,
+  }, { trace: true });
+  assert.ok(!(out.stdout + out.stderr).includes(cookie));
+  return out;
+}
+
+test("preflight counts only missing bytes and refuses before any PUT", async (t) => {
+  const dir = artifactDir(t);
+  const total = Object.keys(types).reduce((sum, name) => sum + Buffer.byteLength(content(name)), 0);
+  const existing = content("weights.bin");
+  const used = Buffer.byteLength(existing);
+  const preflight = cap => stubUpload(dir, JSON.stringify({
+    used, cap, remaining: cap - used, blobs: [sha256(existing)],
+  }) + "\n200");
+  const full = await preflight(total - 1);
+  assert.equal(full.code, 1);
+  assert.match(full.stderr, /store-full/);
+  assert.ok(!existsSync(join(dir, "put")));
+  const fits = await preflight(total);
+  assert.equal(fits.code, 0, fits.stderr);
+  assert.equal(fits.stdout.match(/^stored /gm)?.length, 8);
 });
 
 test("a checksum failure stops the upload before any PUT, even if the digest was printed", async (t) => {
@@ -228,7 +258,8 @@ test("uploads one build and prints the manifest the ship accepted", async (t) =>
     weights: { url: "weights.bin", sha256: sha256(content("weights.bin")) },
   });
   let rebuiltOnce = false;
-  const rebuild = () => {
+  const rebuild = (req) => {
+    if (req.method !== "PUT") return false;
     if (!rebuiltOnce) {
       rebuiltOnce = true;
       writeFileSync(join(dir, "engine.wasm"), "rebuilt engine\n");
@@ -268,6 +299,7 @@ test("uploads licenses, notices and source first and the manifest last", async (
   for (let refuse = 1; refuse <= order.length; refuse++) {
     let puts = 0;
     const full = (req, res) => {
+      if (req.method !== "PUT") return false;
       if (++puts < refuse) return false;
       res.writeHead(413).end('{"code":"store-full","value":"x"}');
       return true;
@@ -276,7 +308,7 @@ test("uploads licenses, notices and source first and the manifest last", async (
       const out = await upload([ship, dir], { SEER_COOKIE: cookie });
       assert.equal(out.code, 1);
       assert.match(out.stderr, new RegExp(`${order[refuse - 1]} refused: HTTP 413 store-full$`, "m"));
-      assert.deepEqual(requests.map(({ url }) => nameOf.get(url.split("/").pop())), order.slice(0, refuse));
+      assert.deepEqual(requests.slice(1).map(({ url }) => nameOf.get(url.split("/").pop())), order.slice(0, refuse));
       assert.deepEqual([...stored.keys()].map((sha) => nameOf.get(sha)), order.slice(0, refuse - 1));
     }, full);
   }
@@ -346,6 +378,7 @@ test("keeps the cookie out of curl traces, shell traces and refusals", async (t)
   const secret = cookie.split("=")[1];
   // a refusing ship that echoes the request's cookie in its error body
   const echo = (status, code) => (req, res) => {
+    if (req.method === "GET" && status !== 403) return false;
     res.writeHead(status).end(JSON.stringify({ code, value: req.headers.cookie }));
     return true;
   };

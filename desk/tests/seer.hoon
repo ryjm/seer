@@ -742,6 +742,27 @@
     (expect-eq !>(307) !>((status page)))
   ==
 ::
+++  test-rwkv-store-inventory
+  ^-  tang
+  =/  url  '/apps/seer/rwkv'
+  =/  core  +:(put-blob ag owner wasm-head-url 'application/wasm' wasm-head)
+  =^  guest-get   core  (get-blob core guest url)
+  =^  forged-get  core  (get-blob core forged url)
+  =^  res         core  (get-blob core owner url)
+  =/  expected
+    %-  pairs:enjs:format
+    :~  ['used' (numb:enjs:format 8)]
+        ['cap' (numb:enjs:format rwkv-store-cap)]
+        ['remaining' (numb:enjs:format (sub rwkv-store-cap 8))]
+        ['blobs' [%a ~[s+(sha-hex wasm-head)]]]
+    ==
+  ;:  weld
+    (expect-eq !>([[403 ~] ~]) !>(guest-get))
+    (expect-eq !>([[403 ~] ~]) !>(forged-get))
+    (expect-eq !>(200) !>((status res)))
+    (expect-eq !>(expected) !>((need (de:json:html q:(need data.res)))))
+  ==
+::
 ++  test-rwkv-cleanup
   ^-  tang
   =/  url  '/apps/seer/rwkv/unreferenced'
@@ -785,7 +806,37 @@
     |=  [c=agent:gall who=[ship ?]]
     =^  res  c  (send c who %'DELETE' url ~ ~)
     [(status res) rwkv-blobs:(saved c)]
+  =/  refuse
+    |=  target=@t
+    =/  before  rwkv-blobs:(saved core)
+    =^  res  core  (send core owner %'DELETE' target ~ ~)
+    ?>  =(before rwkv-blobs:(saved core))
+    [(status res) (json-text (need (de:json:html q:(need data.res))) 'code')]
+  =/  evict
+    |=  root=octs
+    ^-  tang
+    =/  c  (add-blob ag 'application/wasm' engine-octs)
+    =.  c  (add-blob c 'application/octet-stream' weights)
+    =.  c  (add-blob c 'application/x-tar' source)
+    =.  c  (add-blob c 'application/json' root)
+    =/  before  rwkv-blobs:(saved c)
+    =^  denied   c  (send c forged %'DELETE' (blob-url root) ~ ~)
+    =/  kept  (clean c owner)
+    =^  removed  c  (send c owner %'DELETE' (blob-url root) ~ ~)
+    ;:  weld
+      (expect-eq !>(403) !>((status denied)))
+      (expect-eq !>([204 before]) !>(kept))
+      (expect-eq !>(204) !>((status removed)))
+      (expect-eq !>(3) !>(~(wyt by rwkv-blobs:(saved c))))
+      (expect-eq !>([204 ~]) !>((clean c owner)))
+    ==
   ;:  weld
+    (expect-eq !>([400 'invalid-sha256']) !>((refuse '/apps/seer/rwkv/bad')))
+    (expect-eq !>([404 'not-found']) !>((refuse (blob-url (as-octs:mimes:html 'missing')))))
+    (expect-eq !>([409 'active-manifest']) !>((refuse (blob-url current))))
+    (expect-eq !>([409 'not-a-manifest']) !>((refuse engine-url)))
+    (evict current)
+    (evict (manifest engine-octs %.y))
     (expect-eq !>(6) !>(~(wyt by protected)))
     (expect-eq !>([403 rwkv-blobs:(saved core)]) !>((clean core guest)))
     (expect-eq !>([403 rwkv-blobs:(saved core)]) !>((clean core forged)))
@@ -5072,7 +5123,10 @@
   ^-  tang
   =/  started  connected-question
   =/  core  core.started
-  =^  cards  core  (run core [%cancel-work [%question ~zod %root %q1]])
+  =/  cmd  (command-for core [%cancel-work [%question ~zod %root %q1]])
+  =^  cards  core  (on-poke:core %seer-action !>(cmd))
+  =/  receipt  (~(got by receipts.operating:(saved core)) [epoch.cmd operation.cmd])
+  =/  result  (peek-receipt core cmd)
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
   =^  late  core
@@ -5080,7 +5134,18 @@
   =/  after  (~(got by questions:(peek-ai core)) %q1)
   =/  repeat  (command-for core [%cancel-work [%question ~zod %root %q1]])
   =.  core  (do-command core repeat)
+  =/  retried  (do core [%retry-card-question %q1])
+  =/  next  (need (peek-work retried %question %root %q1))
+  =/  url  (cat 3 '/apps/seer/activity?operation-id=' operation.cmd)
+  =/  page  -:(get-blob retried owner url)
+  =/  html  (trip q:(need data.page))
   ;:  weld
+    (expect-eq !>([%cancel-work %ok %unknown `1]) !>([action status effect attempt]:receipt))
+    (expect-eq !>('unknown') !>((json-text result 'effect')))
+    (expect-eq !>([%running %none 2]) !>([execution effect attempt]:next))
+    (expect-eq !>(result) !>((peek-receipt retried cmd)))
+    (expect-eq !>(%.y) !>(?=(^ (find "Outcome uncertain" html))))
+    (expect-eq !>(%.y) !>(?=(^ (find "An external request may have run" html))))
     (expect-eq !>(~[(request-wire core %question %q1 1)]) !>((cancels cards)))
     (expect-eq !>(%failed) !>(status.question))
     (expect-eq !>('cancelled') !>(response.question))
@@ -5091,6 +5156,7 @@
     (expect-eq !>(%failed) !>(status.after))
     (expect-eq !>('cancelled') !>(response.after))
     (expect-eq !>('work-already-settled') !>((json-text (peek-receipt core repeat) 'reason')))
+    (expect-eq !>('none') !>((json-text (peek-receipt core repeat) 'effect')))
   ==
 ++  test-output-over-cap-is-cancelled-and-named
   ^-  tang
@@ -8334,7 +8400,19 @@
             ?=(~ (find "name=\"return\" value=\"inbox\"" form))
         ==
     $(html (slag end rest))
-  (expect-eq !>(~[%.y %.y]) !>(returns))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  check
+    |=  [kind=entity-kind id=@tas]
+    =/  job  (need (peek-work core kind %root id))
+    =/  cmd  (command-for core [%cancel-work [kind ~zod %root id]])
+    =/  result  (peek-receipt (do-command core cmd) cmd)
+    [execution.job (json-text result 'status') (json-text result 'effect')]
+  ;:  weld
+    (expect-eq !>([%queued 'ok' 'none']) !>((check %question %q2)))
+    (expect-eq !>([%running 'ok' 'none']) !>((check %context %page)))
+    (expect-eq !>(~[%.y %.y]) !>(returns))
+  ==
 ::
 ::  +post-answer: POST a grade form for .rev as operation .op to .url,
 ::  citing .revision as head-revision if there is one; the response,
