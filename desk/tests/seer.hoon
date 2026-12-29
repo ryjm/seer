@@ -1721,7 +1721,7 @@
   =/  full  +:(on-load:ag !>([%4 st]))
   =/  info  -:(get-blob full owner '/apps/seer/rwkv')
   ;:  weld
-    (expect-eq !>(404) !>((status (request %'GET' nul ~))))
+    (expect-bad-request (request %'GET' nul ~) 'invalid-query')
     (expect-bad-request (request %'GET' query ~) 'invalid-query')
     (expect-bad-request -.put 'invalid-body')
     (expect-eq !>(~) !>(rwkv-blobs:(saved +.put)))
@@ -3280,6 +3280,19 @@
     (expect-eq !>((peek-epoch retired)) !>((scot %da after)))
     (expect-eq !>(after) !>((read-epoch restored)))
     (expect-eq !>('ok') !>((json-text (peek-receipt applied cmd) 'status')))
+  ==
+::
+++  test-http-path-octets
+  ^-  tang
+  =/  check
+    |=  url=@t
+    =/  res  -:(get-blob ag owner url)
+    =/  body  (need (de:json:html q:(need data.res)))
+    (expect-eq !>([400 'invalid-query']) !>([(status res) (json-text body 'code')]))
+  ;:  weld
+    (check '/apps/seer/operation-result%00?id=deck')
+    (check '/apps/seer/act%00ivity')
+    (check (cat 3 '/apps/seer/act' (lsh 3^1 'ivity?x=1')))
   ==
 ::
 ++  test-query-field-octets
@@ -6551,6 +6564,26 @@
     (expect-eq !>(b+%.y) !>((json-field next 'complete')))
   ==
 ::
+++  test-learning-packed-query
+  ^-  tang
+  =/  pack
+    |=  size=@ud
+    =/  front  (crip (reap size 'x'))
+    (jam [[%stack ~zod %s1 `%c1] 'Explain' %codex 5 32.768 ['Card' front 'back'] ~])
+  =/  lookup
+    |=  raw=@ta
+    (need ((soft json) (peek-noun ag /x/learning/[raw])))
+  =/  small  (scot %uv (pack 2.050))
+  =/  large  (scot %uv (pack 2.200))
+  =/  extra  (scot %uv (cat 0 (pack 1) 1))
+  ;:  weld
+    (expect-eq !>(%.y) !>((lte (met 3 small) 4.096)))
+    (expect-eq !>(%.y) !>((gth (met 3 large) 4.096)))
+    (expect-eq !>(~) !>((json-rows (lookup small) 'artifacts')))
+    (expect-eq !>('invalid-query') !>((json-text (lookup large) 'code')))
+    (expect-eq !>('invalid-query') !>((json-text (lookup extra) 'code')))
+  ==
+::
 ++  test-read-trailing-bits
   ^-  tang
   =/  core  (do ag [%new-stack %s1 'One' ~])
@@ -7076,7 +7109,7 @@
   =/  body  (crip "name=deck&title=Deck&idempotency-epoch={(trip (peek-epoch core))}&operation-id=create")
   =/  sent  (exchange core owner %'POST' '/apps/seer/actions/new-stack%00' ~ `(as-octs:mimes:html body))
   ;:  weld
-    (expect-eq !>(404) !>((status res.sent)))
+    (expect-eq !>(400) !>((status res.sent)))
     (expect-eq !>(%.n) !>(?=(^ (peek-stack core.sent %deck))))
   ==
 ::

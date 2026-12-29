@@ -81,18 +81,22 @@
     return JSON.stringify([row.owner, row.stack, row.item]);
   }
 
-  // One score per distinct card, regardless of answer count or row order.
-  function pokeBody(config, rows, operationId) {
-    if (!Array.isArray(rows)) throw new Error("rwkv: engine output is not a list");
-    if (!Array.isArray(config.revlog)) throw new Error("rwkv: invalid revlog");
-    var missing = new Set();
-    config.revlog.forEach(function (event, i) {
+  function validateRevlog(events, missing) {
+    if (!Array.isArray(events)) throw new Error("rwkv: invalid revlog");
+    events.forEach(function (event, i) {
       if (!isObject(event) || typeof event.owner !== "string" ||
           typeof event.stack !== "string" || typeof event.item !== "string") {
         throw new Error("rwkv: invalid revlog event " + i);
       }
-      missing.add(cardKey(event));
+      if (missing) missing.add(cardKey(event));
     });
+  }
+
+  // One score per distinct card, regardless of answer count or row order.
+  function pokeBody(config, rows, operationId) {
+    if (!Array.isArray(rows)) throw new Error("rwkv: engine output is not a list");
+    var missing = new Set();
+    validateRevlog(config.revlog, missing);
     var predictions = rows.map(function (row, i) {
       var ok = isObject(row) &&
         typeof row.owner === "string" && row.owner.charAt(0) === "~" &&
@@ -236,11 +240,12 @@
       credentials: "same-origin", redirect: "error",
     }, "config");
     if (!isObject(config)) throw new Error("rwkv: invalid config");
-    var base = config.revlog_base;
-    if (config.fresh || config.head === null ||
-        (!previous && base === undefined && config.revlog_count === undefined)) return config;
-
+    if (config.fresh || config.head === null) return config;
     var rows = config.revlog;
+    if (config.enabled && config.artifact_url && config.artifact_hash) validateRevlog(rows);
+    var base = config.revlog_base;
+    if (!previous && base === undefined && config.revlog_count === undefined) return config;
+
     if (!Number.isInteger(base) || base < 0 ||
         !Number.isInteger(config.revlog_count) || config.revlog_count < 0 ||
         !Array.isArray(rows) || base + rows.length !== config.revlog_count) {
