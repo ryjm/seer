@@ -175,7 +175,7 @@ Provider access and refresh tokens, PKCE verifiers, pasted authorization codes, 
 | Inspect, explain, compare, propose | Planner may read allowed scope and produce staged artifacts; no library mutation implied. |
 | Capture cards or reorganize a library | Planner stages proposals/typed operations; the person reviews exact effects before commit. Remove planner-facing `add-card` and `create-stack` bypasses at cutover. |
 | User explicitly chooses card **Edit** | The ship completes that one requested edit against the pinned card revision when the provider result validates. The grant does not permit another card, grading, sharing, or a library plan. |
-| Fetch a source or run a provider job | The ship issues one bounded outbound request per admitted attempt, under the request's allowed destinations, deadline, and budget; a planner can create the request, only an operator can start it. |
+| Fetch a source or run a provider job | A planner can request a fetch or ask a question. Only an operator can start provider work on a change request. The ship checks for a reusable answer again before dispatching a queued question. Each request stays within its allowed destinations, deadline, and budget. |
 | Approve, grade, publish, sign in, sign out, select an account, cancel running work, replace the catalog, clear history | Operator surface only; not planner or provider authority. |
 | Change Seer itself | Produce a repository implementation brief. Neither approving prose nor finishing a provider call installs code. |
 
@@ -189,9 +189,11 @@ Validate an ordered batch against a private candidate state, including intermedi
 
 Approval binds the exact plan digest, subject incarnations, relevant revisions, and allowed effects. Immediately before commit, validate those preconditions again in the same Gall event that applies the complete batch and records its receipt. A failed precondition produces no partial library change. Replanning after a conflict creates a new reviewable version; never silently rebase an approved plan.
 
+An answer to a followed card copies the card locally before logging the grade. Both changes share the answer's receipt. A refused copy leaves the review log unchanged.
+
 ### Receipts and ambiguous outcomes
 
-Every mutation carries an epoch-scoped idempotency key and canonical payload digest. The authoritative action gate, not an MCP preflight scry, owns replay detection and outcome recording:
+Every mutation carries an epoch-scoped idempotency key and canonical payload digest. MCP checks the stored receipt against the tool and submitted arguments before resolving the model again. The action gate prevents duplicate effects and records the outcome.
 
 - Same key and same payload returns the stored result without a second effect.
 - Same key with different payload returns `conflict`.
@@ -199,7 +201,7 @@ Every mutation carries an epoch-scoped idempotency key and canonical payload dig
 - A staged result identifies the artifact awaiting approval. A provider answer records that an answer was stored, not that its claims were verified.
 - The proposed read-only **`seer/get-operation-result`** reconciles a lost response by key. An absent result during ongoing execution is not permission to rerun.
 
-Receipts are not retained without bound. Advertise replay retention, retain receipts or compact outcome tombstones for the entire accepting epoch, and retire that epoch before discarding its deduplication state. Reject keys from retired epochs as `replay_expired`; never interpret an old retry as a new write. When old effects can no longer be established, expose `outcome_unknown` and require inspection and renewed explicit authorization.
+Each epoch holds up to 4,096 receipts. Seer refuses new outbound work with `receipt-limit` if dispatch and results would not fit. Other commands can still use those slots after admission. At the ceiling, dispatch stops and the ship settles outstanding attempts without adding or evicting receipts. Clearing history retires the epoch and keeps only its acknowledgement. Other keys from that epoch return `replay-expired`.
 
 Exactly-once library effects are possible at the Gall commit boundary. Exactly-once external model execution or billing is not promised. After ambiguous external completion, preserving an explicit unknown outcome is safer than claiming an automatic retry is free.
 
@@ -299,6 +301,8 @@ The common information hierarchy for a capture, card request, or change is:
 “Ready for review,” “answer stored,” and “applied” are distinct labels and machine states. Missing evidence, no signed-in account, expired sign-in, renewal failure, stale plan, expired deadline, and unknown outcome each need a different recovery action. Settings shows each provider's method, account label, catalog freshness, renewal state, and named failure without token material; Inbox and Activity offer cancel and retry on the record itself. No page mentions a bridge. A disabled action explains the unmet precondition rather than forcing trial-and-error tool calls.
 
 Browser and MCP views derive from the same records, validators, and packet builder. Approval shows the exact plan version and scope; a stale approval shows a new diff before another approval. Destructive effects and public disclosure are explicit, not buried in assistant prose. Compact layouts and keyboard navigation retain the same evidence and decision path with progressive disclosure; focus survives fragment changes. Accessibility and no-JS operation are interaction constraints, not a second business-logic implementation.
+
+Browser forms for cancellation, question and change retries, and question dismissal bind the work incarnation, attempt, and execution state. A mismatch returns `stale-form` without changing the work.
 
 ## Delivery and proof
 

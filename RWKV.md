@@ -17,6 +17,8 @@ The `%seer-action` mark takes a `command` envelope, not a bare action. Its `payl
 
 The ship rejects a config whose `target` is not a finite number in `[0, 1]`, whose `min-daily` exceeds `max-daily`, or whose `artifact-hash` is wider than 256 bits (receipt status `invalid`, reason `invalid-rwkv-config`), and keeps the previous config. It rejects a predictions batch with any probability outside `[0, 1]` (`invalid-predictions`), a stale `head` (`conflict`, `stale-predictions`), or an `artifact` other than the configured `artifact-hash` (`conflict`, `stale-artifact`), and keeps the stored predictions.
 
+Prediction keys must match the set of `(owner, stack, item)` keys in the [live revlog](#live-revlog) exactly. Missing or extra keys give `conflict` with reason `replay-mismatch`. The ship refuses legacy `%rwkv-predictions` commands without `artifact` and leaves state unchanged.
+
 Stored predictions belong to the artifact that made them. A config that changes `artifact-url` or `artifact-hash` drops them; a change to `target`, `max-daily`, or `min-daily` keeps them.
 
 The review page loads `/apps/seer/rwkv-loader.js` only when `enabled` is set and both artifact fields are present.
@@ -31,7 +33,7 @@ Predictions are fresh while RWKV is enabled, their `head` equals the current `he
 
 The result is cut to its first `max-daily` cards. Neither field counts cards answered earlier in the day; both bound the queue as it stands.
 
-Any new answer, and any change to which answers are live, changes `head`, so the stored predictions go stale until the browser sends new ones. They also go stale with age, because the engine predicts recall at the time it ran; without that bound, a card held back by a high score would stay out of the queue until the next answer. A `%rwkv-predictions` poke whose `head` is not the current one is rejected and stores nothing, so a batch computed before a card was deleted or recreated cannot be stored after it.
+When the set of live answers changes, `head` changes and the stored predictions go stale. They also go stale with age, because the engine predicts recall at the query time. Without that bound, a card held back by a high score would stay out of the queue until the next answer. A `%rwkv-predictions` poke whose `head` is not the current one is rejected and stores nothing.
 
 When the current batch expires, Seer sends the fallback queue to `/seer-primary` and its count to `/seertile`. A newer batch supersedes the old timer even if the replay head is unchanged.
 
@@ -55,11 +57,11 @@ The ship keeps every answer in its revlog. The replay uses only the answers of l
 4. Fetch the engine and weights named in the manifest and check each against its listed SHA-256. Skipped while the page's engine was loaded from files with these SHA-256s.
 5. Run the engine in a Web Worker: the first run on a page starts `/apps/seer/rwkv-loader.js` itself as a worker and hands it the bytes checked in steps 3 and 4; each run hands it the revlog. The page keeps that worker, and in it the engine and its last replay (see [Replay](#replay)), for later runs. It ends the worker, and the next run loads a new one, when the manifest names other files, when RWKV is disabled or unconfigured, when a predict fails, or when the worker or page cannot decode a message. The replay never runs on the page thread.
    The loader requires exactly one row per distinct card in the replay, keyed by `(owner, stack, item)`. A missing, extra, or duplicate card invalidates the whole output. Each row must have an `owner` string starting with `~`, nonempty `stack` and `item` strings, and a numeric `r` in `[0, 1]`.
-6. POST the result to `/apps/seer/actions/rwkv-predictions`, with the `head`, `artifact_hash`, and `now_ms` of step 1. The ship rejects a stale head or artifact, a future or expired query time, or a query older than the stored batch for the same head and artifact.
+6. POST the result to `/apps/seer/actions/rwkv-predictions` with `head` from step 1, `artifact_hash` as `artifact`, and `now_ms` as `now-ms`. The ship rejects a stale head or artifact, a future or expired query time, or a query older than the stored batch for the same head and artifact.
 
 When `fresh` is true the scry sends `revlog` as the empty list: the run stops at step 2 and never reads it.
 
-The loader logs failures with `console.warn`. Failures before the POST send no predictions. A missing or invalid receipt does not prove that the ship rejected the batch.
+The loader allows five minutes per fetch, including the response body, and five minutes per worker reply. It terminates a worker that times out. The loader logs failures with `console.warn`. Failures before the POST send no predictions. A missing or invalid receipt does not prove that the ship rejected the batch.
 
 The config read and the POST use `credentials: "same-origin"`. An artifact fetch carries the session cookie only when its URL is the page origin's store entry for the SHA-256 it is checked against, `/apps/seer/rwkv/<sha256>`; that fetch uses `credentials: "same-origin"` and `redirect: "error"`, so a redirect fails the run. Every other manifest, engine, or weights fetch, on the ship's origin or another, uses `credentials: "omit"`, so a host that answers `Access-Control-Allow-Origin: *` can serve it. `artifact_hash` and each `sha256` in the manifest must be 64 hex digits; the loader stops before building a URL from any other value.
 
