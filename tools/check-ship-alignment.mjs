@@ -171,6 +171,32 @@ export async function callTool(config, cookie, name, toolArgs = {}) {
   return rpc(config, cookie, "tools/call", { name, arguments: { ...toolArgs, schema_version: SEER_SCHEMA_VERSION } });
 }
 
+async function checkWorkflowPrompt(config, cookie) {
+  const name = "seer/learn-anything";
+  const catalog = await rpc(config, cookie, "prompts/list");
+  if (!Array.isArray(catalog?.prompts) || !catalog.prompts.some((prompt) => prompt?.name === name)) {
+    throw new Error(`prompts/list missing ${name}`);
+  }
+  const args = { subject: "spaced repetition", goal: "recall intervals" };
+  const result = await rpc(config, cookie, "prompts/get", { name, arguments: args });
+  const messages = result?.messages;
+  if (!Array.isArray(messages) || messages.length !== 2
+    || !messages.every((message) => message?.role === "user" && message.content?.type === "text"
+      && typeof message.content.text === "string")) {
+    throw new Error(`prompts/get returned invalid messages for ${name}`);
+  }
+  const [context, instruction] = messages.map((message) => message.content.text);
+  const required = [
+    "seer/agent-context", "seer/lookup-learning", "seer/prepare-capture", "seer/propose-change",
+    "idempotency_epoch", "operation_id", "receipt", "/apps/seer/inbox", "Do not approve your own proposals",
+  ];
+  if (!context.includes(args.subject) || !context.includes(args.goal)
+    || instruction.match(/\bschema_version=(\d+)\b/)?.[1] !== String(SEER_SCHEMA_VERSION)
+    || !required.every((term) => instruction.includes(term))) {
+    throw new Error(`prompts/get returned an invalid ${name} workflow`);
+  }
+}
+
 export async function readBoundedPage(config, cookie, tool, scope = {}) {
   const query = { projection: "metadata", limit: 20, max_bytes: 32_768, ...scope };
   // %mcp-server parses JSON numbers as @ud, which rejects undotted thousands.
@@ -205,6 +231,7 @@ export async function checkAlignment(config, cookie) {
   const context = validateOrientation(await readBoundedPage(
     config, cookie, "seer/agent-context", { ...bounds, max_bytes: 32_768 },
   ));
+  await checkWorkflowPrompt(config, cookie);
   const library = await readBoundedPage(config, cookie, "seer/state-context", bounds);
   if (library.status !== "ok") {
     throw new Error("bounded library metadata unavailable");
@@ -234,7 +261,7 @@ export async function checkAlignment(config, cookie) {
   return {
     schema_version: SEER_SCHEMA_VERSION, seer_tools: Object.keys(TOOL_CONTRACT).length,
     planner_tools: context.operations.planner.length,
-    tool_catalog_calls: 1, bounded_read_calls: 4, resume_status: resumed.status,
+    tool_catalog_calls: 1, prompt_calls: 2, bounded_read_calls: 4, resume_status: resumed.status,
     receipt_status: receipt.status,
     structured_bytes: {
       orientation: bytes(context), library: bytes(library), resumed: bytes(resumed), receipt: bytes(receipt),

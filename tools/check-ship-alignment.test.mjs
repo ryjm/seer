@@ -53,8 +53,15 @@ function bounded(query, extra = {}) {
     omissions: [{ ref: null, reason: "limit-exceeded" }] };
 }
 
+const workflow = "seer/learn-anything";
+const instruction = "Orient with seer/agent-context, use seer/lookup-learning, seer/prepare-capture " +
+  "and seer/propose-change. Use schema_version=3, idempotency_epoch and operation_id. Check the receipt. " +
+  "Review at /apps/seer/inbox. Do not approve your own proposals.";
+const userText = (text) => ({ role: "user", content: { type: "text", text } });
+
 async function localShip(t, {
   tools = catalog(), orientation = {}, resume = {}, alterReceipt = (value) => value, encode = JSON.stringify,
+  prompts = [{ name: workflow }], alterPrompt = (value) => value,
 } = {}) {
   const calls = [];
   const server = createServer(async (request, response) => {
@@ -62,13 +69,19 @@ async function localShip(t, {
       let body = "";
       for await (const chunk of request) body += chunk;
       const rpc = JSON.parse(body);
-      calls.push(rpc.method === "tools/list" ? "tools/list" : rpc.params?.name);
+      calls.push(rpc.method === "tools/call" ? rpc.params.name : rpc.method);
       if (request.url !== "/mcp" || request.method !== "POST" || request.headers.cookie !== cookie) {
         response.writeHead(403); response.end(); return;
       }
       let result;
       if (rpc.method === "tools/list") result = { tools };
-      else if (rpc.method === "tools/call") {
+      else if (rpc.method === "prompts/list") result = { prompts };
+      else if (rpc.method === "prompts/get") {
+        if (rpc.params.name !== workflow) throw new Error("unexpected prompt");
+        const { subject, goal } = rpc.params.arguments;
+        if (!subject || !goal) throw new Error("missing prompt arguments");
+        result = alterPrompt({ messages: [userText(`Subject: ${subject}. Goal: ${goal}.`), userText(instruction)] });
+      } else if (rpc.method === "tools/call") {
         const { name, arguments: query } = rpc.params;
         if (query.schema_version !== 3) throw new Error("read without schema_version 3");
         if (name === "seer/agent-context") {
@@ -98,7 +111,7 @@ async function localShip(t, {
   return { calls, config: { mcpUrl: `http://127.0.0.1:${server.address().port}/mcp`, mcpTimeoutMs: 1000 } };
 }
 
-const alignedCalls = ["tools/list", "seer/agent-context", "seer/state-context",
+const alignedCalls = ["tools/list", "seer/agent-context", "prompts/list", "prompts/get", "seer/state-context",
   "seer/state-context", "seer/get-operation-result"];
 
 test("the desk names exactly the 27 schema-3 tools and none of the retired ones", () => {
@@ -115,9 +128,31 @@ test("release canary accepts live schema-3 orientation, bounded resume, and an i
   assert.equal(result.schema_version, 3);
   assert.equal(result.seer_tools, 27);
   assert.equal(result.planner_tools, plannerTools.length);
+  assert.equal(result.prompt_calls, 2);
   assert.equal(result.resume_status, "unchanged");
   assert.equal(result.receipt_status, "outcome-unknown");
   assert.deepEqual(ship.calls, alignedCalls);
+});
+
+test("a current tool catalog cannot hide a missing or broken workflow prompt", async (t) => {
+  for (const prompts of [null, [], [{ name: "other/learn-anything" }]]) {
+    const ship = await localShip(t, { prompts });
+    await assert.rejects(checkAlignment(ship.config, cookie), /prompts\/list missing seer\/learn-anything/);
+    assert.deepEqual(ship.calls, alignedCalls.slice(0, 3));
+  }
+  for (const alterPrompt of [
+    () => ({}),
+    () => ({ messages: [] }),
+    ({ messages: [context] }) => ({ messages: [context, userText("Create some cards.")] }),
+    ({ messages: [context] }) => ({ messages: [context, userText(instruction.replace("version=3", "version=2"))] }),
+    ({ messages: [context] }) => ({ messages: [context, userText(instruction.replace("Do not approve", "Approve"))] }),
+    () => ({ messages: [userText("A fixed subject"), userText(instruction)] }),
+    ({ messages: [context, body] }) => ({ messages: [context, { ...body, role: "assistant" }] }),
+  ]) {
+    const ship = await localShip(t, { alterPrompt });
+    await assert.rejects(checkAlignment(ship.config, cookie), /prompts\/get.*seer\/learn-anything/);
+    assert.deepEqual(ship.calls, alignedCalls.slice(0, 4));
+  }
 });
 
 test("the canary requires one matching JSON-RPC 2.0 reply", async (t) => {

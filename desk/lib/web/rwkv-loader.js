@@ -44,9 +44,10 @@
     });
     try {
       var body = deps.fetch(url, init).then(function (res) {
-        if (kind === "poke" ? res.status !== 200 : !res.ok) {
+        var require200 = kind === "poke" || kind === "receipt";
+        if (require200 ? res.status !== 200 : !res.ok) {
           var label = kind === "file" ? "fetch " + url : kind;
-          throw new Error("rwkv: " + label + " " + res.status);
+          throw Object.assign(new Error("rwkv: " + label + " " + res.status), { status: res.status });
         }
         return kind === "file" ? res.arrayBuffer() : res.json();
       });
@@ -331,13 +332,28 @@
       if (kept && config.revlog_count !== undefined) {
         kept.replay = { events: config.revlog, head: config.head, epoch: config.idempotency_epoch };
       }
-      var receipt = await fetchBody(deps, POKE_URL, {
-        method: "POST",
-        credentials: "same-origin",
-        redirect: "error",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: body,
-      }, "poke");
+      var receipt;
+      try {
+        receipt = await fetchBody(deps, POKE_URL, {
+          method: "POST",
+          credentials: "same-origin",
+          redirect: "error",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: body,
+        }, "poke");
+      } catch (err) {
+        if (err.status) throw err;
+        // The ship may have accepted the batch before the reply was lost.
+        // Read its receipt once without submitting another prediction.
+        if (err.name === "TimeoutError") release(held);
+        console.warn(err);
+        var query = new URLSearchParams({
+          "idempotency-epoch": config.idempotency_epoch, "operation-id": operationId,
+        });
+        receipt = await fetchBody(deps, "/apps/seer/operation-result?" + query, {
+          credentials: "same-origin", redirect: "error", cache: "no-store",
+        }, "receipt");
+      }
       if (!receipt || receipt.status !== "ok" || receipt.action !== "rwkv-predictions" ||
           receipt.operation_id !== operationId || receipt.idempotency_epoch !== config.idempotency_epoch) {
         throw new Error("rwkv: invalid prediction receipt");
