@@ -83,6 +83,63 @@ test("form operation ids are independent across renders and stable across retrie
   assert.equal(first.value, id);
 });
 
+test("native and HTMX submissions reconcile by epoch, retaining only lost lookups", async () => {
+  const key = "seer-pending-operations";
+  const script = index.join("\n").split(";script:'''").slice(1)
+    .map(part => part.split("'''")[0]).find(part => part.includes(key));
+  const store = new Map();
+  const localStorage = {
+    getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k),
+  };
+  const listeners = {};
+  const rows = [];
+  const notice = { append: row => rows.push(row), setAttribute() {}, scrollIntoView() {} };
+  const document = {
+    addEventListener(name, fn) { listeners[name] = fn; },
+    getElementById: () => notice,
+    createElement: () => ({ append(text, link) { this.text = text; this.link = link; } }),
+  };
+  const lookups = [];
+  const fetch = async (url, options) => {
+    lookups.push([options.method ?? "GET", url]);
+    if (lookups.length === 1) throw new Error("offline");
+    if (url.endsWith("=old")) return { ok: true, json: async () => ({ status: "ok" }) };
+    return { ok: true, json: async () => ({ status: "outcome-unknown", reason: "receipt-not-found" }) };
+  };
+  const load = () => runInNewContext(script, {
+    document, window: document, htmx: { config: {} }, localStorage, fetch, URLSearchParams,
+  });
+  load();
+  const form = {
+    method: "post", closest: () => form, getAttribute: () => ANSWER, querySelector: () => null,
+    elements: { "operation-id": { value: "a+b" }, "idempotency-epoch": { value: "old" } },
+  };
+  listeners.submit({ target: form });
+  form.elements["idempotency-epoch"].value = "new";
+  const detail = { requestConfig: { verb: "post", elt: form }, xhr: { status: 0 } };
+  listeners["htmx:beforeRequest"]({ detail });
+  listeners["htmx:afterRequest"]({ detail });
+  assert.deepEqual(JSON.parse(store.get(key)).map(item => item.epoch), ["old", "new"]);
+  load();
+  listeners.pageshow();
+  await sleep(0);
+  const query = "?operation-id=a%2Bb&idempotency-epoch=";
+  assert.deepEqual(lookups, ["old", "new"].map(epoch => ["GET", HOME + "/operation-result" + query + epoch]));
+  assert.deepEqual(JSON.parse(store.get(key)).map(item => item.epoch), ["old"]);
+  assert.match(rows[0].text, /not recorded/);
+  assert.equal(rows[0].link.href, HOME + "/activity" + query + "new");
+  listeners.pageshow();
+  await sleep(0);
+  assert.equal(store.has(key), false);
+  assert.match(rows[1].text, /completed/);
+  assert.equal(rows[1].link.href, HOME + "/activity" + query + "old");
+  listeners["htmx:beforeRequest"]({ detail });
+  assert.equal(JSON.parse(store.get(key))[0].epoch, "new");
+  detail.xhr.status = 200;
+  listeners["htmx:afterRequest"]({ detail });
+  assert.equal(store.has(key), false);
+});
+
 test("the session counts only confirmed grades, once per submitted operation", () => {
   const script = index.join("\n").split(";script:'''").slice(1)
     .map((part) => part.split("'''")[0]).find((part) => part.includes("data-complete-line"));
@@ -128,6 +185,7 @@ function review(revision) {
       hx-target="#seer-app" hx-select="#seer-app" hx-swap="outerHTML show:top"
       hx-disabled-elt=".grade-row button" data-grade="${grade}">
       <input type="hidden" name="operation-id" value="study">
+      <input type="hidden" name="idempotency-epoch" value="~2026.1.1">
       <input type="hidden" name="head-revision" value="${revision}">
       <input type="hidden" name="answer" value="${grade}">
       <button type="submit" class="grade-btn grade-${grade}">${grade}</button>
@@ -321,6 +379,7 @@ async function ship(t, revision = null) {
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
       if (req.method !== "GET") state.writes.push(req.url);
+      if (state.handle?.(req, res, body)) return;
       if (req.url === "/htmx.js") {
         res.writeHead(200, { "content-type": "text/javascript" });
         res.end(htmx);
@@ -837,6 +896,49 @@ test("creation and subscription patterns reject malformed IDs in Chromium", need
   assert.deepEqual(await allowed(ship, ["~zod", "~sampel-palnet", "zod", "~2"]), ["~zod", "~sampel-palnet"]);
 });
 
+test("a lost grade is reconciled on return without another POST", needsChromium, async (t) => {
+  const server = await ship(t, "0v1");
+  const browser = await tab(t);
+  const url = server.origin + REVIEW;
+  const pending = () => browser.run('JSON.parse(localStorage.getItem("seer-pending-operations"))');
+  let sent;
+  const lookups = [];
+  server.handle = (req, res, body) => {
+    if (req.url === ANSWER) {
+      sent = new URLSearchParams(body);
+      res.destroy();
+    } else if (req.url.startsWith(HOME + "/operation-result?")) {
+      lookups.push([req.method, req.url]);
+      res.end(JSON.stringify({ status: "ok", effect: "committed" }));
+    } else {
+      res.setHeader("Connection", "close");
+      return false;
+    }
+    return true;
+  };
+  await browser.open(url);
+  await browser.flip();
+  await browser.run(`new Promise(resolve => {
+    document.addEventListener("htmx:afterRequest", () => resolve(true), { once: true });
+    document.querySelector('[data-grade="hard"] button').click();
+  })`);
+  const [entry] = await pending();
+  assert.equal(entry.operationId, sent.get("operation-id"));
+  assert.equal(entry.epoch, sent.get("idempotency-epoch"));
+  assert.equal(entry.action, ANSWER);
+  assert.equal(entry.label, "hard");
+  assert.ok(Number.isFinite(entry.at));
+  const query = new URLSearchParams({ "operation-id": entry.operationId, "idempotency-epoch": entry.epoch });
+  await browser.open(url);
+  for (let i = 0; i < 100 && await pending(); i++) await sleep(20);
+  assert.equal(await pending(), null);
+  assert.deepEqual(server.writes, [ANSWER]);
+  assert.deepEqual(lookups, [["GET", HOME + "/operation-result?" + query]]);
+  const notice = 'document.querySelector("#request-notice[role=status]")';
+  assert.match(await browser.run(notice + ".innerText"), /hard.*completed.*Activity/);
+  assert.equal(await browser.run(notice + '.querySelector("a").getAttribute("href")'), HOME + "/activity?" + query);
+});
+
 test("an unconfirmed grade raises an alert without exposing the error response", needsChromium, async (t) => {
   const server = await ship(t, "0v1");
   const browser = await tab(t);
@@ -890,6 +992,7 @@ test("a revision that comes back after a refused answer is closed", needsChromiu
   assert.equal(await browser.grades(), 3);
   assert.equal(await browser.run('document.querySelector("[data-complete-line]").textContent'), "1 card reviewed.");
   assert.deepEqual(server.posts, [["0v1", "again"], ["0v2", "hard"], ["0v1", "easy"]]);
+  assert.equal(await browser.run('localStorage.getItem("seer-pending-operations")'), null);
 });
 
 test("Escape hides a keyboard reveal and disarms grading before and after a swap", needsChromium, async (t) => {

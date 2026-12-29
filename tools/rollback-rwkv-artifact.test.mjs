@@ -38,6 +38,7 @@ async function fixture(t, ship = "http://[::1]") {
   await writeFile(join(dir, "curl"), `#!/usr/bin/env bash
     read -r header
     [[ $header = "Cookie: $SEER_COOKIE" ]] || exit 1
+    if [[ \${!#} = "$SHIP/apps/seer/rwkv" ]]; then echo 405; exit; fi
     if [[ $REFUSE && \${!#} = "$SHIP$MANIFEST" ]]; then echo 409; else echo 201; fi
   `, { mode: 0o755 });
   const mock = join(dir, "fetch.mjs");

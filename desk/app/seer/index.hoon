@@ -700,7 +700,7 @@
               ;span.activity-description: {(trip (operation-outcome:seer receipt))}
         ==
         ;span.activity-state
-          ;+  ?.  =(%ok status.receipt)
+          ;+  ?.  ?&(=(%ok status.receipt) !=(%unknown effect.receipt))
                 ;span.attention: {(trip (operation-state:seer receipt))}
               ;span.hidden;
           ;+  (local-time at.receipt)
@@ -2106,29 +2106,95 @@
                 });
                 '''
         ;script:'''
-                // back must fetch current evidence, including after a purge.
-                htmx.config.historyCacheSize = 0;
-                function clearHistoryCache() {
-                  try { localStorage.removeItem("htmx-history-cache"); } catch (_) {}
-                }
-                clearHistoryCache();
-                document.addEventListener("htmx:afterRequest", function (e) {
-                  var d = e.detail;
-                  if (d.successful && d.pathInfo.requestPath === "/apps/seer/actions/purge-evidence") {
-                    clearHistoryCache();
+                (function () {
+                  // back must fetch current evidence, including after a purge.
+                  htmx.config.historyCacheSize = 0;
+                  function clearHistoryCache() {
+                    try { localStorage.removeItem("htmx-history-cache"); } catch (_) {}
                   }
-                  // Transport errors have status zero and no failed flag.
-                  // A lost reply does not mean the action was rejected.
-                  if (d.requestConfig.verb !== "post"
-                    || (!d.failed && d.xhr.status !== 0)) { return; }
-                  var notice = document.getElementById("request-notice");
-                  if (!notice) { return; }
-                  notice.className = "flash";
-                  notice.setAttribute("role", "alert");
-                  notice.textContent =
-                    "Action not confirmed. Check Activity before trying again.";
-                  notice.scrollIntoView({ block: "center" });
-                });
+                  clearHistoryCache();
+                  const key = "seer-pending-operations";
+                  function updatePending(entry, save = false) {
+                    try {
+                      const now = Date.now();
+                      const entries = JSON.parse(localStorage.getItem(key) || "[]").filter(item =>
+                        item?.epoch && item.operationId && now - item.at < 86400000 &&
+                        (!entry || item.epoch !== entry.epoch || item.operationId !== entry.operationId));
+                      if (save) entries.push(entry);
+                      const recent = entries.slice(-20);
+                      if (recent.length) localStorage.setItem(key, JSON.stringify(recent));
+                      else localStorage.removeItem(key);
+                      return recent;
+                    } catch (_) { return []; }
+                  }
+                  function remember(form) {
+                    const epoch = form?.elements?.["idempotency-epoch"]?.value;
+                    const operationId = form?.elements?.["operation-id"]?.value;
+                    if (!epoch || !operationId) return;
+                    const action = form.getAttribute("hx-post") || form.getAttribute("action");
+                    const button = form.querySelector(".grade-name") || form.querySelector("button[type=submit]");
+                    const label = button?.textContent.trim().slice(0, 80) || "Action";
+                    const item = { epoch, operationId, action, label, at: Date.now() };
+                    updatePending(item, true);
+                    return item;
+                  }
+                  document.addEventListener("submit", function (e) {
+                    if (!e.defaultPrevented && e.target.method === "post") remember(e.target);
+                  });
+                  document.addEventListener("htmx:beforeRequest", function (e) {
+                    const config = e.detail.requestConfig;
+                    if (config.verb === "post" && !e.defaultPrevented) {
+                      config.pending = remember(config.elt.closest("form"));
+                    }
+                  });
+                  async function reconcile(item) {
+                    const query = new URLSearchParams({
+                      "operation-id": item.operationId, "idempotency-epoch": item.epoch
+                    });
+                    let result;
+                    try {
+                      const response = await fetch("/apps/seer/operation-result?" + query, { cache: "no-store" });
+                      if (!response.ok) return;
+                      result = await response.json();
+                    } catch (_) { return; }
+                    const notice = document.getElementById("request-notice");
+                    if (!notice || !result?.status) return;
+                    const outcome = result.reason === "receipt-not-found" ? "not recorded"
+                      : result.status === "replay-expired" ? "history expired"
+                      : result.effect === "unknown" || result.status === "outcome-unknown" ? "outcome uncertain"
+                      : result.status === "ok" ? "completed" : "failed";
+                    const row = document.createElement("p");
+                    const link = document.createElement("a");
+                    link.href = "/apps/seer/activity?" + query;
+                    link.textContent = "Activity";
+                    row.append(item.label + " — " + outcome + ". ", link);
+                    notice.className = "flash";
+                    notice.setAttribute("role", "status");
+                    notice.append(row);
+                    updatePending(item);
+                  }
+                  window.addEventListener("pageshow", () => updatePending().forEach(reconcile));
+                  document.addEventListener("htmx:afterRequest", function (e) {
+                    var d = e.detail;
+                    if (d.successful && d.pathInfo.requestPath === "/apps/seer/actions/purge-evidence") {
+                      clearHistoryCache();
+                    }
+                    // Transport errors have status zero and no failed flag.
+                    // A lost reply does not mean the action was rejected.
+                    if (d.requestConfig.verb !== "post") return;
+                    if (d.xhr && d.xhr.status > 0) {
+                      if (d.requestConfig.pending) updatePending(d.requestConfig.pending);
+                      if (!d.failed) return;
+                    }
+                    var notice = document.getElementById("request-notice");
+                    if (!notice) { return; }
+                    notice.className = "flash";
+                    notice.setAttribute("role", "alert");
+                    notice.textContent =
+                      "Action not confirmed. Check Activity before trying again.";
+                    notice.scrollIntoView({ block: "center" });
+                  });
+                })();
                 '''
         ;script:'''
                 document.addEventListener("input", function (event) {
