@@ -1,7 +1,7 @@
 // The review page keeps a revealed back open across a render only while
 // the render shows the same card at the same revision, so a grade key never
-// answers a face the learner has not flipped. A page htmx puts back from its
-// history cache is a render too. This runs the shell script embedded in
+// answers a face the learner has not flipped. A page htmx restores on
+// Back is a render too. This runs the shell script embedded in
 // desk/app/seer/index.hoon and the vendored htmx in headless Chromium,
 // against pages shaped like +review-card and +grade-form.
 // It skips when no Chromium is found; set CHROME_PATH to choose one.
@@ -829,6 +829,36 @@ test("the same card at the same revision stays revealed across a refresh", needs
   assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
+test("Back refetches purged evidence and clears earlier history entries", needsChromium, async (t) => {
+  const server = await ship(t);
+  const purge = HOME + "/actions/purge-evidence";
+  let purged = false;
+  server.render = (req) => {
+    if (req.url === purge && req.method === "POST") purged = true;
+    if (req.url === STACK) return purged ? "Removed" : "Saved snapshot";
+    return `<form hx-post="${purge}"><button>Delete</button></form>`;
+  };
+  const browser = await tab(t);
+  const cache = 'localStorage.getItem("htmx-history-cache")';
+  const seed = `localStorage.setItem("htmx-history-cache",
+    JSON.stringify([{url: "${STACK}", content: "Saved snapshot"}])); true`;
+  await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: seed });
+  await browser.open(server.origin + STACK);
+  assert.equal(await browser.run(cache), null);
+  assert.match(await browser.run("document.body.innerText"), /Saved snapshot/);
+  await browser.follow(INBOX);
+  assert.equal(await browser.run(cache), null);
+  // another tab on the earlier version may have written a snapshot.
+  await browser.run(seed);
+  await browser.swap(() => browser.run('document.querySelector("button").click(); true'));
+  assert.deepEqual(server.writes, [purge]);
+  assert.equal(await browser.run(cache), null);
+  await browser.back();
+  assert.equal(await browser.cached(), null);
+  assert.match(await browser.run("document.body.innerText"), /Removed/);
+  assert.doesNotMatch(await browser.run("document.body.innerText"), /Saved snapshot/);
+});
+
 test("a back left open is closed when Back brings its page back", needsChromium, async (t) => {
   const server = await ship(t, "0v1");
   const browser = await tab(t);
@@ -837,9 +867,8 @@ test("a back left open is closed when Back brings its page back", needsChromium,
   assert.equal(await browser.revealed(), true);
   await browser.follow(INBOX);
   assert.equal(await browser.shown(), null);
-  // htmx puts the review back from its history cache, back open
   await browser.back();
-  assert.match(await browser.cached(), /<details class="flip"[^>]* open=""/);
+  assert.equal(await browser.cached(), null);
   assert.equal(await browser.shown(), reveal("0v1"));
   assert.equal(await browser.revealed(), false);
   await browser.press("3");
@@ -1088,7 +1117,8 @@ test("a revision revealed before Back is closed when a 409 brings it back", need
   await browser.flip();
   await browser.refresh();
   assert.equal(await browser.revealed(), true);
-  // Back puts 0v2 back from the history cache, closed
+  // the ship serves a different revision on back
+  server.revision = "0v2";
   await browser.back();
   assert.equal(await browser.shown(), reveal("0v2"));
   assert.equal(await browser.revealed(), false);
@@ -1115,10 +1145,9 @@ test("Back to the same card at the same revision keeps it revealed", needsChromi
   await browser.follow(REVIEW);
   await browser.flip();
   assert.equal(await browser.revealed(), true);
-  // Back puts /apps/seer back from the history cache with the back closed,
-  // but the card was on screen at that revision throughout
+  // the fresh markup starts closed, but the same revision stayed on screen
   await browser.back();
-  assert.doesNotMatch(await browser.cached(), /<details class="flip"[^>]* open=""/);
+  assert.equal(await browser.cached(), null);
   assert.equal(await browser.shown(), reveal("0v1"));
   assert.equal(await browser.revealed(), true);
   server.answers.push([200, null]);

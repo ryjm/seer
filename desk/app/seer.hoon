@@ -246,6 +246,11 @@
     ::  answers with a login redirect.
     ~|  'seer-owner-action-required'
     ?>  ?|(=(our.bol src.bol) =(%handle-http-request mark))
+    ::  older prediction commands could omit the artifact. reject
+    ::  those before the hard cast or any pending dispatch.
+    =/  batch  ?&(=(%seer-action mark) ?=([@ @ @ @ @ %rwkv-predictions *] q.vase))
+    =/  decoded  ?:(batch ((soft command) q.vase) ~)
+    ?:  ?&(batch ?=(~ decoded))  [~ this]
     =^  cards  state
       ?+    mark  (on-poke:def mark vase)
           %noun
@@ -253,7 +258,7 @@
         =.  operator-authorized.native  trusted-operator:native
         (poke-noun:native !<(* vase))
           %seer-action
-        =/  envelope  !<(command vase)
+        =/  envelope  ?~(decoded !<(command vase) u.decoded)
         =/  native  sc
         =.  operator-authorized.native  trusted-operator:native
         (apply-command:native envelope)
@@ -343,13 +348,8 @@
           =^  cards  state
             (fail-remote-manifest:sc (slav %p i.t.wire))
           [cards this]
-        ?:  ?=([%import @ @ ~] wire)
-          =/  who   (slav %p i.t.wire)
-          =/  name  i.t.t.wire
-          ?.  (~(has by stack-subs.state) [who name])
-            [~ this]
-          :_  this
-          [%pass wire %agent [who %seer] %watch /stack/[name]]~
+        ::  older publishers kick after every snapshot. keep the copy
+        ::  until an explicit follow opens another watch.
         [~ this]
           %fact
         ?+    wire  (on-agent:def wire sign)
@@ -789,7 +789,7 @@
     =/  info=stack-info  p.info.stack
     =/  key  [owner.info name.stack]
     =/  old  (~(get by stack-subs) key)
-    ::  A snapshot after a kick replaces our copy like an %update-stack.
+    ::  Following again after a kick replaces our copy only if it changed.
     ?:  =(`stack old)  this
     %.  ?~(old [%add-stack owner.info stack] [%update-stack owner.info stack])
     %=  emit-primary
@@ -2865,8 +2865,8 @@
     %ask-card               ?&(=(%ask mode.act) !=(%toil provider.profile.act))
   ==
 ::
-::  +system-command: apply one of the ship's own transitions with a
-::  receipt. the operation id is unique per event; replay never applies.
+::  +system-command: dispatch or settle an outbound attempt. only
+::  settlement can run without a receipt in an exhausted epoch.
 ::
 ++  system-command
   |=  act=action
@@ -2895,6 +2895,7 @@
     [~ state]
   ?:  ?&  (gte receipt-count.operating.state 4.096)
           !?=(%retire-operation-epoch -.payload.cmd)
+          ?|(!system-authorized ?=(%dispatch-work -.payload.cmd))
       ==
     [~ state]
   =.  operating.state  operating.state(changed ~, failure ~)
@@ -2931,6 +2932,31 @@
     (retain-receipt receipt moves)
   =.  moves  -.p.result
   =.  state  +.p.result
+  =/  job=(unit work-record)
+    ?~  work.receipt  ~
+    (~(get by jobs.operating.state) u.work.receipt)
+  ::  leave room for a new attempt's dispatch and results. a provider
+  ::  result can need a fallback failure. login includes the challenge
+  ::  or code, account import, completion, possible renewal and catalog.
+  =/  needed=@ud
+    ?:  ?|(system-authorized ?=(^ failure.operating.state))  0
+    ?:  ?=(?(%import-account %refresh-catalog) -.payload.cmd)  2
+    ?~  work.receipt  0
+    ?~  job  0
+    =/  key  u.work.receipt
+    ?.  ?&(=(%queued execution.u.job) (~(has in changed.operating.state) key))  0
+    ?+  kind.key  0
+      %question  3
+      %change    3
+      %login     6
+      %context
+        ?.  ?=(?(%add-context-source %refresh-context-source %retry-context-source) -.payload.cmd)  0
+        =/  src  (~(get by contexts.state) id.key)
+        ?:(?&(?=(^ src) =(%web kind.u.src)) 2 0)
+    ==
+  ?:  ?&(!=(0 needed) (gte (add receipt-count.operating.state needed) 4.096))
+    =.  state  original
+    (retain-receipt receipt(status %budget-exhausted, reason %receipt-limit) ~)
   =/  keys  ~(tap in changed.operating.state)
   =/  limit
     ?:  ?=(?(%new-stack %copy-stack %delete-stack %review-stack) -.payload.cmd)
@@ -2991,9 +3017,6 @@
         ?:  ?=(?(%stage-card %propose-change %finish-change) -.payload.cmd)  ?~(failure %staged %none)
         %none
     ==
-  =/  job=(unit work-record)
-    ?~  work.receipt  ~
-    (~(get by jobs.operating.state) u.work.receipt)
   =?  attempt.receipt  ?=(^ job)  `attempt.u.job
   =?  plan.receipt  ?=(%apply-change -.payload.cmd)  `digest.payload.cmd
   =?  plan.receipt  ?=(%approve-proposal -.payload.cmd)  `digest.payload.cmd
@@ -3002,9 +3025,10 @@
 ++  retain-receipt
   |=  [receipt=operation-receipt moves=(list card)]
   ^-  (quip card _state)
-  ::  Only retirement can enter a full epoch. Success resets the count
-  ::  before this point; a refused retirement has no slot to record it.
-  ?:  (gte receipt-count.operating.state 4.096)  [~ state]
+  ::  other commands can consume the remaining slots after dispatch.
+  ::  keep the fenced result and its cards without evicting a receipt.
+  ?:  (gte receipt-count.operating.state 4.096)
+    [moves state(changed.operating ~, failure.operating ~)]
   =.  operating.state
     %=  operating.state
       receipts       (~(put by receipts.operating.state) [epoch.receipt id.receipt] receipt)
@@ -4528,6 +4552,7 @@
 ::
 ++  flush
   ^-  (quip card _state)
+  ?:  (gte receipt-count.operating.state 4.096)  [~ state]
   =^  renewals  state  start-renewals
   =^  logins  state  dispatch-logins
   =^  provider  state  dispatch-provider-work
@@ -4658,6 +4683,7 @@
 ::
 ++  dispatch-catalogs
   ^-  (quip card _state)
+  ?:  (gte receipt-count.operating.state 4.096)  [~ state]
   =/  providers  ~(tap in catalog-pending.state)
   =|  moves=(list card)
   |-

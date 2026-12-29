@@ -1575,6 +1575,30 @@
     (expect-eq !>(ranked) !>((peek-queue core)))
   ==
 ::
+++  test-rwkv-legacy-predictions-refused
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (head-of core)
+  =.  core  (do core (predict top ~[[%c2 .~0.1]]))
+  =/  epoch  (slav %da (peek-epoch core))
+  =/  rows=(map card-key @rd)  (malt ~[[[~zod %s1 %c1] .~0.9]])
+  =/  old  [%rwkv-predictions top rows]
+  =/  short  [seer-schema-version epoch 'old' (shax (jam old)) (shax (jam [epoch 'old' old])) old]
+  =/  ignored  (on-poke:core %seer-action !>(short))
+  =/  dated  (command-for core [%rwkv-predictions top (@ux fixed-now) rows])
+  =/  stale  (do-command core dated)
+  =/  body  (crip "idempotency-epoch={(trip (peek-epoch core))}&operation-id=old&head={(trip (decimal-text top))}&predictions=%5B%5D")
+  =/  sent  (exchange core owner %'POST' '/apps/seer/actions/rwkv-predictions' ~ `(as-octs:mimes:html body))
+  ;:  weld
+    (expect-eq !>(~) !>(-.ignored))
+    (expect-eq !>((saved core)) !>((saved +.ignored)))
+    (expect-eq !>((saved core)) !>((saved (do-noun core short))))
+    (expect-eq !>('stale-artifact') !>((json-text (peek-receipt stale dated) 'reason')))
+    (expect-eq !>(predictions:(saved core)) !>(predictions:(saved stale)))
+    (expect-eq !>(400) !>((status res.sent)))
+    (expect-eq !>(predictions:(saved core)) !>(predictions:(saved core.sent)))
+  ==
+::
 ::  the poke boundary rejects bad config and scores before replacing
 ::  what is stored; the scry still renders afterwards
 ::
@@ -2846,6 +2870,88 @@
     (expect-eq !>(%none) !>(effect.source))
   ==
 ::
+++  test-receipt-limit-refuses-new-attempts
+  ^-  tang
+  =/  st  (saved (connect rwkv-deck %codex))
+  =/  core  (load-state st(receipt-count.operating 4.094))
+  =/  model  (~(got by models.st) %codex-test)
+  =/  ask=action  [%ask-card %q1 ~zod %s1 %c2 %ask model 'Explain' ~ 65.536 32.768]
+  =/  cmd  (command-for core ask)
+  =/  refused  (run core ask)
+  =/  fetch  (web-source core %page 'https://example.com/page')
+  =/  login  (run core [%request-login %login-codex %codex])
+  =/  room  (load-state st(receipt-count.operating 4.092))
+  =/  started  (run room ask)
+  ;:  weld
+    (expect-eq !>('receipt-limit') !>((json-text (peek-receipt +.refused cmd) 'reason')))
+    (expect-eq !>(~) !>(questions:(peek-ai +.refused)))
+    (expect-eq !>(~) !>(contexts:(peek-ai +.fetch)))
+    (expect-eq !>(~) !>((peek-logins +.login)))
+    (expect-eq !>(~) !>((requests -.refused)))
+    (expect-eq !>(~) !>((requests -.fetch)))
+    (expect-eq !>(~) !>((requests -.login)))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.started (request-wire %question %q1 1)))))
+    (expect-eq !>(4.094) !>(receipt-count.operating:(saved +.started)))
+  ==
+::
+++  test-receipt-limit-settles-dispatched-work
+  ^-  tang
+  =/  started  connected-question
+  =/  core  core.started
+  =^  ignored  core  (web-source core %page 'https://example.com/page')
+  =^  refresh  core  (run core [%refresh-catalog %codex])
+  =/  catalog  (need (wire-headed refresh %seer-catalog))
+  =/  st  (saved core)
+  =.  core  (load-state st(receipt-count.operating 4.095))
+  =.  core  +:(on-arvo:core catalog (finished 200 ~ (catalog-body 'next' 'Next')))
+  =/  full  operating:(saved core)
+  =.  core  +:(on-arvo:core (request-wire %context %page 1) (finished 200 ~ 'Saved text'))
+  =/  wire  (request-wire %question %q1 1)
+  =/  answered  +:(on-arvo:core wire (finished 200 ~ (codex-answer 'Because.' 10 5)))
+  =/  failed  +:(on-arvo:core wire cancelled)
+  =/  expired  (on-arvo:(when core (add fixed-now ~m3)) (deadline-wire %question %q1 1) wake)
+  =/  job  (need (peek-work +.expired %question %root %q1))
+  =/  late  +:(on-arvo:answered wire cancelled)
+  ;:  weld
+    (expect-eq !>(%ready) !>(status:(~(got by contexts:(peek-ai core)) %page)))
+    (expect-eq !>(%.y) !>((~(has by models:(peek-ai core)) %codex-next)))
+    (expect-eq !>(4.096) !>(receipt-count.full))
+    (expect-eq !>('Because.') !>(response:(~(got by questions:(peek-ai answered)) %q1)))
+    (expect-eq !>(%succeeded) !>(execution:(need (peek-work answered %question %root %q1))))
+    (expect-eq !>('unreachable') !>(response:(~(got by questions:(peek-ai failed)) %q1)))
+    (expect-eq !>(%failed) !>(execution:(need (peek-work failed %question %root %q1))))
+    (expect-eq !>([%failed %unknown `%timeout]) !>([execution.job effect.job stop-reason.job]))
+    (expect-eq !>(%.y) !>((cancel-on -.expired wire)))
+    (expect-eq !>((saved answered)) !>((saved late)))
+    (expect-eq !>(4.096) !>(receipt-count.operating:(saved answered)))
+    (expect-eq !>(receipts.full) !>(receipts.operating:(saved answered)))
+  ==
+::
+++  test-receipt-limit-settles-account-requests
+  ^-  tang
+  =/  core  (do ag [%request-login %login-codex %codex])
+  =.  core
+    +:(on-arvo:core (login-wire %login-codex %usercode 1) (finished 200 ~ '{"device_auth_id":"dev-1","user_code":"ABCD-EFGH","interval":5}'))
+  =.  core  +:(on-arvo:core (poll-wire %login-codex 1) wake)
+  =.  core
+    +:(on-arvo:core (login-wire %login-codex %poll 1) (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
+  =.  core  (do core [%import-account %claude %oauth 'old-access' 'old-refresh' 'acct' `(add fixed-now ~m3) 'user:inference'])
+  =/  st  (saved core)
+  =.  core  (load-state st(receipt-count.operating 4.095))
+  =^  granted  core  (on-arvo:core (login-wire %login-codex %exchange 1) (finished 200 ~ codex-token-body))
+  =/  due  (when core (add fixed-now ~s30))
+  =^  cancels-out  core  (on-arvo:due /seer-renew-deadline/claude/1 wake)
+  =/  slot  (~(got by (peek-accounts core)) %claude)
+  ;:  weld
+    (expect-eq !>(%done) !>(status:(~(got by (peek-logins core)) %login-codex)))
+    (expect-eq !>(%oauth) !>(method:(~(got by (peek-accounts core)) %codex)))
+    (expect-eq !>(~) !>((requests granted)))
+    (expect-eq !>(%.n) !>(renewing.slot))
+    (expect-eq !>('renewal-timeout') !>(renewal-error.slot))
+    (expect-eq !>(~[/seer-renew/claude/1]) !>((cancels cancels-out)))
+    (expect-eq !>(4.096) !>(receipt-count.operating:(saved core)))
+  ==
+::
 ::  once the epoch holds 4,096 receipts a new operation is refused
 ::  before it runs and leaves no receipt; retiring the epoch is still
 ::  accepted, and the next epoch takes operations again
@@ -3113,11 +3219,10 @@
     (expect-eq !>(%.n) !>(=((peek-epoch current) (peek-epoch fresh))))
   ==
 ::
-::  a ship we follow sends its whole stack again on the watch that
-::  follows a kick: that snapshot replaces our copy and goes out on
-::  /seer-primary, and the same stack sent again sends nothing
+::  a snapshot followed by a kick ends the watch. following again
+::  replaces the cached snapshot and emits only changes.
 ::
-++  test-followed-snapshot-replaces-our-copy
+++  test-followed-snapshot-waits-for-explicit-retry
   ^-  tang
   =/  peer  shared-peer
   =.  peer  (do peer [%new-item ~nec ~nec %shared %c1 'Card' *perm-config 'front' 'back'])
@@ -3132,11 +3237,17 @@
   =/  core  +:(snapshot ag peer)
   =.  peer  (do peer [%edit-item ~nec %shared %c1 'Card' *perm-config 'new front' 'back'])
   =^  kicked  core  (on-agent:core /import/~nec/shared [%kick ~])
+  =/  cached  (followed core)
+  =^  retry  core  (run core [%import ~nec %shared])
   =^  replaced  core  (snapshot core peer)
   =/  again  -:(snapshot core peer)
+  =/  stopped  -:(on-agent:core /import/~nec/shared [%kick ~])
   ;:  weld
+    (expect-eq !>(~) !>((passes kicked)))
+    (expect-eq !>(~) !>((passes stopped)))
+    (expect-eq !>('front') !>((front-of cached %c1)))
     %+  expect-eq  !>(~[[%pass /import/~nec/shared %agent [~nec %seer] %watch /stack/shared]])
-    !>((passes kicked))
+    !>((passes retry))
     (expect-eq !>('new front') !>((front-of (followed core) %c1)))
     (expect-eq !>(1) !>((lent (primary replaced))))
     (expect-eq !>(~) !>((primary again)))
