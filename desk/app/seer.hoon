@@ -489,9 +489,21 @@
         ::  which need not parse as a symbol (1web, a uuid); read it back
         ::  as it is, so the reply and the deadline still reach the work
         ::
-          [%seer-request @ @ @ ~]
+          [?(%seer-request %seer-deadline) ?(%question %change %context) @ @ @ ~]
+        =/  key=entity-key  [i.t.wire our.bol %root (@tas i.t.t.wire)]
+        =/  job  (~(get by jobs.operating.state) key)
+        ?~  job  [~ state]
+        ?.  ?&  =(%running execution.u.job)
+                =(i.t.t.t.wire (scot %ud attempt.u.job))
+                =(i.t.t.t.t.wire (scot %ux (dispatch-token operating.state key attempt.u.job)))
+            ==
+          [~ state]
+        ?:  =(%seer-deadline i.wire)
+          ?.  ?=([%behn %wake ~] sign-arvo)  [~ state]
+          (take-deadline:sc kind.key id.key attempt.u.job)
         ?.  ?=([%iris %http-response *] sign-arvo)  [~ state]
-        (take-response:sc (slav %tas i.t.wire) (@tas i.t.t.wire) (slav %ud i.t.t.t.wire) client-response.sign-arvo)
+        (take-response:sc kind.key id.key attempt.u.job client-response.sign-arvo)
+          [%seer-request @ @ @ ~]  [~ state]
           [%seer-login @ @ @ ~]
         ?.  ?=([%iris %http-response *] sign-arvo)  [~ state]
         (take-login-response:sc (@tas i.t.wire) (slav %tas i.t.t.wire) (slav %ud i.t.t.t.wire) client-response.sign-arvo)
@@ -506,7 +518,8 @@
         ?~  provider  [~ state]
         (take-catalog:sc u.provider (slav %ud i.t.t.wire) client-response.sign-arvo)
           [%seer-deadline @ @ @ ~]
-        (take-deadline:sc (slav %tas i.t.wire) (@tas i.t.t.wire) (slav %ud i.t.t.t.wire))
+        ?.  ?&(?=(%login i.t.wire) ?=([%behn %wake ~] sign-arvo))  [~ state]
+        (take-deadline:sc %login (@tas i.t.t.wire) (slav %ud i.t.t.t.wire))
           [%seer-poll @ @ ~]
         ?.  ?=([%behn %wake ~] sign-arvo)  [~ state]
         (take-login-poll:sc (@tas i.t.wire) (slav %ud i.t.t.wire))
@@ -1261,7 +1274,7 @@
       `'Card draft created. Add sources, then prepare it for the assistant.'
     ==
       [[~ [%apps %seer %actions %start-change ~]] ~]
-    (apply-web-action eyre-id [%start-change (slug-reference (form-got fields 'change-id'))] [%inbox ~] `'Change request queued. The assistant will prepare the changes for your review.')
+    (apply-web-action eyre-id [%start-change (slug-reference (form-got fields 'change-id'))] [%inbox ~] ~)
       [[~ [%apps %seer %actions %prepare-capture ~]] ~]
     =/  id  (slug-reference (form-got fields 'capture'))
     =/  selections  (form-selections fields [%capture id])
@@ -1460,7 +1473,7 @@
       eyre-id
       [%retry-change change-id]
       [%inbox ~]
-      `'Change request queued with current library state.'
+      ~
     ==
   ::
       [[~ [%apps %seer %actions %delete-change ~]] ~]
@@ -1596,7 +1609,7 @@
           (need (rush (form-got fields 'excerpt-bytes') dim:ag))
       ==
       target-page
-      `'Request sent to {(trip label.profile)}.'
+      ~
     ==
   ::
       [[~ [%apps %seer %actions %request-login ~]] ~]
@@ -1670,7 +1683,7 @@
       eyre-id
       [%retry-card-question question-id]
       target-page
-      `'Assistant request queued again.'
+      ~
     ==
   ::
       [[~ [%apps %seer %actions %delete-card-question ~]] ~]
@@ -1838,16 +1851,43 @@
   =/  include  =('1' (form-got fields (crip "context-{(trip id)}")))
   `[id 0 ~ include include]
 ::
+++  admission-notice
+  |=  key=entity-key
+  ^-  @t
+  =/  job  (~(got by jobs.operating.state) key)
+  ?+  execution.job  'Request could not start. Check its details.'
+    %running    'Request dispatched.'
+    %succeeded  'Reused a saved answer.'
+    %queued
+      ?:  =(`%sign-in-required stop-reason.job)
+        'Request queued. Sign in to resume it.'
+      'Request queued.'
+  ==
+::
 ++  apply-web-action
   |=  [eyre-id=@ta act=action page=page:index notice=(unit @t)]
   ^-  (quip card _state)
+  =/  prior  receipts.operating.state
   =^  ran  state  (web-command act)
   ?~  ran
     (respond-page eyre-id page `'This page is out of date. Reload it before trying again.')
   =/  receipt  receipt.u.ran
+  ::  Render the actual admission, including reuse during dispatch.
+  =/  admission
+    ?&  =(%ok status.receipt)
+        ?=(?(%ask-card %retry-card-question %start-change %retry-change) -.act)
+    ==
+  =/  replay  (~(has by prior) [epoch.receipt id.receipt])
+  =^  started  state
+    ?.  ?&(admission !replay)  [~ state]
+    =.  form-fence  ~
+    dispatch-provider-work
   =.  notice
     ?:  =(%ok status.receipt)
       ?:  =(%no-change reason.receipt)  `'No change was needed.'
+      ?:  admission
+        ?:  replay  `'Request already submitted.'
+        `(admission-notice (need work.receipt))
       notice
     `(operation-outcome receipt)
   =/  reviews  all-reviews
@@ -1858,7 +1898,7 @@
     [['seer-grade' 'accepted'] headers.response-header.payload]
   =?  status-code.response-header.payload  ?&(grade =(%conflict status.receipt))  409
   :_  (stamp-shown page reviews)
-  %+  weld  cards.u.ran
+  %+  weld  (weld cards.u.ran started)
   (give-simple-payload:app eyre-id payload)
 ::
 ::  +web-command: apply one browser action under the form's operation
@@ -2124,7 +2164,7 @@
     desks
     operating.state
     learning.state
-    account-views
+    (page-accounts:oa accounts.state now.bol)
     ?&  enabled.rwkv.state
         ?=(^ artifact-url.rwkv.state)
         ?=(^ artifact-hash.rwkv.state)
@@ -3564,7 +3604,7 @@
     ::  a new sign-in fences any renewal of the slot it replaces: the
     ::  serial keeps counting so a late rotation can never match.
     =/  previous  (~(get by accounts.state) provider.act)
-    =^  cancels  state  (cancel-account-requests provider.act previous)
+    =^  cancels  state  (cancel-account-requests provider.act previous (account-usable provider.act))
     =/  slot=provider-account
       :*  method.act
           access.act
@@ -3617,7 +3657,7 @@
       %clear-account
     =/  slot  (~(get by accounts.state) provider.act)
     ?~  slot  [~ state]
-    =^  cancels  state  (cancel-account-requests provider.act slot)
+    =^  cancels  state  (cancel-account-requests provider.act slot %.n)
     =.  accounts.state  (~(del by accounts.state) provider.act)
     =.  catalog-pending.state  (~(del in catalog-pending.state) provider.act)
     [cancels state]
@@ -4493,7 +4533,7 @@
     =/  effect  ?:(?|(running =(%unknown effect.u.job)) %unknown effect.u.current)
     (put-work key u.current(effect effect, retryable %.n, stop-reason `%evidence-purged))
   ?.  running  $(keys t.keys)
-  $(keys t.keys, moves [(cancel-card:net (request-wire key attempt.u.job)) moves])
+  $(keys t.keys, moves (weld (cancel-cards(state before) key attempt.u.job) moves))
 ::
 ++  collect-retained
   ^-  (quip card _state)
@@ -4594,12 +4634,13 @@
 ++  request-wire
   |=  [key=entity-key attempt=@ud]
   ^-  wire
-  /seer-request/(scot %tas kind.key)/[id.key]/(scot %ud attempt)
+  /seer-request/[kind.key]/[id.key]/(scot %ud attempt)/(scot %ux (dispatch-token operating.state key attempt))
 ::
 ++  deadline-wire
   |=  [key=entity-key attempt=@ud]
   ^-  wire
-  /seer-deadline/(scot %tas kind.key)/[id.key]/(scot %ud attempt)
+  ?:  =(%login kind.key)  /seer-deadline/login/[id.key]/(scot %ud attempt)
+  [%seer-deadline (slag 1 (request-wire key attempt))]
 ::
 ++  login-wire
   |=  [id=@tas step=@tas attempt=@ud]
@@ -4765,9 +4806,7 @@
 ++  account-usable
   |=  provider=ai-provider
   ^-  ?
-  =/  slot  (~(get by accounts.state) provider)
-  ?~  slot  %.n
-  =(%usable (renewal-state:oa u.slot now.bol))
+  =(%usable (account-admission:oa (~(get by accounts.state) provider) now.bol))
 ::
 ++  start-renewals
   |=  prior=seer-state
@@ -4819,19 +4858,6 @@
   |-
   ?~  providers  [moves state]
   =/  provider  i.providers
-  ?.  ?:  ?=(%toil provider)
-        ?|  (~(any by questions.state) |=(q=card-question ?&(=(%pending status.q) =(%toil provider.profile.q))))
-            (~(any by changes.state) |=(c=change-request ?&(=(%pending status.c) =(%toil provider.profile.c))))
-        ==
-      (account-usable provider)
-    $(providers t.providers)
-  =/  running=?
-    ?|  %+  lien  ~(tap by questions.state)
-        |=([id=@tas q=card-question] ?&(=(%working status.q) =(provider provider.profile.q)))
-        %+  lien  ~(tap by changes.state)
-        |=([id=@tas c=change-request] ?&(=(%working status.c) =(provider provider.profile.c)))
-    ==
-  ?:  running  $(providers t.providers)
   ::  oldest pending item for this provider, questions and changes alike
   =/  question-rows=(list [at=@da key=entity-key])
     %+  murn  ~(tap by questions.state)
@@ -4845,8 +4871,32 @@
     ^-  (unit [at=@da key=entity-key])
     ?.  ?&(=(%pending status.c) =(provider provider.profile.c))  ~
     `[created-at.c [%change our.bol %root id]]
+  =/  pending=(list [at=@da key=entity-key])  (weld question-rows change-rows)
+  ?~  pending  $(providers t.providers)
+  =/  admission
+    ?:  ?=(%toil provider)  %usable
+    (account-admission:oa (~(get by accounts.state) provider) now.bol)
+  =/  reason=(unit @tas)  ?:(=(%sign-in-required admission) `%sign-in-required ~)
+  =.  state
+    =/  rows=(list [at=@da key=entity-key])  pending
+    |-
+    ?~  rows  state
+    =/  key  key.i.rows
+    =/  job  (~(get by jobs.operating.state) key)
+    ?~  job  $(rows t.rows)
+    ?:  =(reason stop-reason.u.job)  $(rows t.rows)
+    =.  state  (put-work key u.job(stop-reason reason))
+    $(rows t.rows, changed.operating.state ~)
+  ?.  =(%usable admission)  $(providers t.providers)
+  =/  running=?
+    ?|  %+  lien  ~(tap by questions.state)
+        |=([id=@tas q=card-question] ?&(=(%working status.q) =(provider provider.profile.q)))
+        %+  lien  ~(tap by changes.state)
+        |=([id=@tas c=change-request] ?&(=(%working status.c) =(provider provider.profile.c)))
+    ==
+  ?:  running  $(providers t.providers)
   =/  candidates=(list [at=@da key=entity-key])
-    %+  sort  (weld question-rows change-rows)
+    %+  sort  pending
     |=([a=[at=@da key=entity-key] b=[at=@da key=entity-key]] (lth at.a at.b))
   =/  cards=(list card)  ~
   =/  started=?  %.n
@@ -4941,8 +4991,8 @@
     =.  reuse-count.learning.state  +(reuse-count.learning.state)
     [~ state(questions (~(put by questions.state) id question))]
   =/  attempt  +(attempt.question)
-  =.  questions.state
-    (~(put by questions.state) id question(status %working, attempt attempt, updated-at now.bol))
+  =.  question  question(status %working, attempt attempt, updated-at now.bol)
+  =.  questions.state  (~(put by questions.state) id question)
   =/  key=entity-key  [%question our.bol %root id]
   ?:  ?=(%toil provider)
     ?.  toil-ready  (block-question question %toil-unavailable)
@@ -5498,8 +5548,21 @@
   ?^  jobs
     =/  key=entity-key  p.i.jobs
     =/  job=work-record  q.i.jobs
-    ?.  ?&(=(%running execution.job) ?=(^ deadline.job) (gte now.bol u.deadline.job))
-      $(jobs t.jobs)
+    ?.  =(%running execution.job)  $(jobs t.jobs)
+    ::  Old Iris wires cannot identify the incarnation that sent them.
+    ::  Cancel once on upgrade without replaying a possibly charged POST.
+    ?:  ?&((lth policy-version.job 2) ?=(?(%question %change %context) kind.key))
+      ?:  =(`%toil provider.job)
+        =.  jobs.operating.state  (~(put by jobs.operating.state) key job(policy-version 2))
+        =/  timer  (wait-card:net (deadline-wire key attempt.job) (need deadline.job))
+        $(jobs t.jobs, cards [timer cards])
+      =/  old  /seer-request/[kind.key]/[id.key]/(scot %ud attempt.job)
+      =^  moves  state
+        ?:  =(%context kind.key)
+          (system-command [%fail-context-source id.key attempt.job %unreachable])
+        (fail-provider key attempt.job %outcome-unknown)
+      $(jobs t.jobs, cards [(cancel-card:net old) (weld cards moves)])
+    ?.  ?&(?=(^ deadline.job) (gte now.bol u.deadline.job))  $(jobs t.jobs)
     =^  moves  state  (take-deadline kind.key id.key attempt.job)
     $(jobs t.jobs, cards (weld cards moves))
   =/  logins  ~(tap by logins.state)
@@ -5838,22 +5901,22 @@
     (settle-catalog provider serial [%& profiles])
   ==
 ::
-::  queued work belongs to the old account. running requests already
-::  left with its credentials and can finish normally.
+::  Replacing a usable account fences work admitted under its credentials.
+::  Signing out pauses the queue until the next sign-in.
 ::
 ++  cancel-account-requests
-  |=  [provider=ai-provider slot=(unit provider-account)]
+  |=  [provider=ai-provider slot=(unit provider-account) replacing=?]
   ^-  (quip card _state)
   =/  cancels=(list card)
     ?~  slot  ~
     ?~  active.renewal.u.slot  ~
     ~[(cancel-card:net /seer-renew/(scot %tas provider)/(scot %ud serial.u.active.renewal.u.slot))]
-  =?  questions.state  ?=(^ slot)
+  =?  questions.state  replacing
     %-  ~(run by questions.state)
     |=  q=card-question
     ?.  ?&(=(%pending status.q) =(provider provider.profile.q))  q
     q(status %failed, response 'account-changed', updated-at now.bol)
-  =?  changes.state  ?=(^ slot)
+  =?  changes.state  replacing
     %-  ~(run by changes.state)
     |=  c=change-request
     ?.  ?&(=(%pending status.c) =(provider provider.profile.c))  c

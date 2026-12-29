@@ -255,13 +255,18 @@
   ?~  rows  ~
   `wire.i.rows
 ++  request-wire
-  |=  [kind=@tas id=@tas attempt=@ud]
+  |=  [core=agent:gall kind=entity-kind id=@tas attempt=@ud]
   ^-  wire
-  /seer-request/[kind]/[id]/(scot %ud attempt)
+  =/  token  (dispatch-token operating:(saved core) [kind ~zod %root id] attempt)
+  /seer-request/[kind]/[id]/(scot %ud attempt)/(scot %ux token)
 ++  deadline-wire
-  |=  [kind=@tas id=@tas attempt=@ud]
+  |=  [core=agent:gall kind=entity-kind id=@tas attempt=@ud]
   ^-  wire
-  /seer-deadline/[kind]/[id]/(scot %ud attempt)
+  [%seer-deadline (slag 1 (request-wire core kind id attempt))]
+++  login-deadline-wire
+  |=  [id=@tas attempt=@ud]
+  ^-  wire
+  /seer-deadline/login/[id]/(scot %ud attempt)
 ++  login-wire
   |=  [id=@tas step=@tas attempt=@ud]
   ^-  wire
@@ -3248,7 +3253,7 @@
     (expect-eq !>(~) !>((requests -.refused)))
     (expect-eq !>(~) !>((requests -.fetch)))
     (expect-eq !>(~) !>((requests -.login)))
-    (expect-eq !>(%.y) !>(?=(^ (request-on -.started (request-wire %question %q1 1)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.started (request-wire +.started %question %q1 1)))))
     (expect-eq !>(4.094) !>(receipt-count.operating:(saved +.started)))
   ==
 ::
@@ -3263,11 +3268,11 @@
   =.  core  (load-state st(receipt-count.operating 4.095))
   =.  core  +:(on-arvo:core catalog (finished 200 ~ (catalog-body 'next' 'Next')))
   =/  full  operating:(saved core)
-  =.  core  +:(on-arvo:core (request-wire %context %page 1) (finished 200 ~ 'Saved text'))
-  =/  wire  (request-wire %question %q1 1)
+  =.  core  +:(on-arvo:core (request-wire core %context %page 1) (finished 200 ~ 'Saved text'))
+  =/  wire  (request-wire core %question %q1 1)
   =/  answered  +:(on-arvo:core wire (finished 200 ~ (codex-answer 'Because.' 10 5)))
   =/  failed  +:(on-arvo:core wire cancelled)
-  =/  expired  (on-arvo:(when core (add fixed-now ~m3)) (deadline-wire %question %q1 1) wake)
+  =/  expired  (on-arvo:(when core (add fixed-now ~m3)) (deadline-wire core %question %q1 1) wake)
   =/  job  (need (peek-work +.expired %question %root %q1))
   =/  late  +:(on-arvo:answered wire cancelled)
   ;:  weld
@@ -3958,7 +3963,7 @@
   =/  planner  (agent-via core %*(. bol sap /khan))
   =/  denied  (mule |.((on-poke:planner %sign-arvo !>(reply))))
   =/  operator  (mule |.((on-poke:core %sign-arvo !>(reply))))
-  =/  settled  +:(on-arvo:core (request-wire %question %q1 1) reply)
+  =/  settled  +:(on-arvo:core (request-wire core %question %q1 1) reply)
   ;:  weld
     (expect-eq !>(%.y) !>(?=(%| -.denied)))
     (expect-eq !>(%.y) !>(?=(%| -.operator)))
@@ -4023,7 +4028,7 @@
   =/  started  connected-question
   =/  question  (~(got by questions:(peek-ai core.started)) %q1)
   =/  job  (need (peek-work core.started %question %root %q1))
-  =/  request  (need (request-on cards.started (request-wire %question %q1 1)))
+  =/  request  (need (request-on cards.started (request-wire core.started %question %q1 1)))
   =/  body  (body-json request)
   ;:  weld
     (expect-eq !>(%working) !>(status.question))
@@ -4041,8 +4046,112 @@
     (expect-eq !>(`'test') !>((get-string:net body 'model')))
     (expect-eq !>(`%.y) !>((get-bool:net body 'stream')))
     (expect-eq !>(~) !>((get:net body 'tools')))
-    (expect-eq !>(`(add fixed-now ~m3)) !>((wait-on cards.started (deadline-wire %question %q1 1))))
+    (expect-eq !>(`(add fixed-now ~m3)) !>((wait-on cards.started (deadline-wire core.started %question %q1 1))))
     (expect-eq !>(1) !>((lent (requests cards.started))))
+  ==
+::
+++  test-signed-out-assistant-admission
+  ^-  tang
+  =/  ready  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai ready)) %codex-test)
+  =/  out  (do ready [%clear-account %codex])
+  =/  ask=action  [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768]
+  =^  held  out  (run out ask)
+  =/  waiting  (need (peek-work out %question %root %q1))
+  =/  page  (peek-read out %*(. read-query kind %question, id `%q1))
+  =/  work  (json-field (snag 0 (json-rows page 'questions')) 'work')
+  =/  markup  (en-xml:html (question-stack-page out))
+  =/  resumed  out
+  =^  cards  resumed  (run out [%import-account %codex %api-key 'key' '' '' ~ ''])
+  =/  active  (need (peek-work resumed %question %root %q1))
+  =/  option  "value=\"codex-test\""
+  ;:  weld
+    (expect-eq !>(~) !>((requests held)))
+    (expect-eq !>([%queued 0 `%sign-in-required]) !>([execution attempt stop-reason]:waiting))
+    (expect-eq !>('sign-in-required') !>((json-text work 'stop_reason')))
+    (expect-eq !>(%.y) !>(?=(^ (find "Sign in to resume this request." markup))))
+    (expect-eq !>(~) !>((find "Waiting for the assistant" markup)))
+    (expect-eq !>(%.y) !>((~(has by models:(peek-ai out)) %codex-test)))
+    (expect-eq !>(~) !>((find option markup)))
+    (expect-eq !>(%.y) !>(?=(^ (find option (en-xml:html (question-stack-page resumed))))))
+    (expect-eq !>([%running 1 ~]) !>([execution attempt stop-reason]:active))
+    (expect-eq !>(%.y) !>(?=(^ (wire-headed cards %seer-request))))
+  ==
+::
+++  test-renewable-assistant-admission
+  ^-  tang
+  =/  st  (saved (connect navigation %codex))
+  =/  slot  (oauth-account:tokens 'refresh' `(sub fixed-now ~m1) idle-renewal:tokens)
+  =/  core  (load-state st(accounts (~(put by accounts.st) %codex slot)))
+  =/  expired  (load-state st(accounts (~(put by accounts.st) %codex slot(refresh ''))))
+  =/  option  "value=\"codex-test\""
+  =/  picker  (en-xml:html (question-stack-page core))
+  =/  fields  'return=stack&owner=~zod&stack=s1&item=c1&question=Explain&model=codex-test&max-bytes=65536&excerpt-bytes=32768&mode=ask'
+  =/  sent  (post-form core 'ask-card' (cat 3 fields (version-query core %card ~zod %s1 %c1)))
+  =/  markup  (trip q:(need data.res.sent))
+  =/  key  (need work.receipt.sent)
+  =.  core  core.sent
+  =/  check-waiting
+    |=  waiting=agent:gall
+    ^-  tang
+    =/  job  (need (peek-work waiting %question %root id.key))
+    =/  page  (en-xml:html (question-stack-page waiting))
+    ;:  weld
+      (expect-eq !>([%queued 0 ~]) !>([execution attempt stop-reason]:job))
+      (expect-eq !>(%.y) !>(?=(^ (find option page))))
+      (expect-eq !>(%.y) !>(?=(^ (find "Waiting for the assistant" page))))
+      (expect-eq !>(~) !>((find "Sign in to resume" page)))
+    ==
+  =/  cooling  +:(on-arvo:core /seer-renew/codex/1 (finished 503 ~ ''))
+  =/  terminal  +:(on-arvo:core /seer-renew/codex/1 (finished 401 ~ ''))
+  =/  paused  (need (peek-work terminal %question %root id.key))
+  =/  resumed  (on-arvo:core /seer-renew/codex/1 (finished 200 ~ codex-token-body))
+  ;:  weld
+    (expect-eq !>(%.y) !>(?=(^ (find option picker))))
+    (expect-eq !>(~) !>((find option (en-xml:html (question-stack-page expired)))))
+    (expect-eq !>(%.y) !>(?=(^ (find "Request queued." markup))))
+    (expect-eq !>(~) !>((find "Sign in to resume" markup)))
+    (expect-eq !>(%.y) !>(?=(^ (request-on cards.sent /seer-renew/codex/1))))
+    (expect-eq !>(~) !>((wire-headed cards.sent %seer-request)))
+    (check-waiting core)
+    (check-waiting cooling)
+    (expect-eq !>(`%sign-in-required) !>(stop-reason.paused))
+    (expect-eq !>(~) !>((find option (en-xml:html (question-stack-page terminal)))))
+    (expect-eq !>(%.y) !>(?=(^ (wire-headed -.resumed %seer-request))))
+  ==
+::
+++  test-web-assistant-admission
+  ^-  tang
+  =/  ready  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai ready)) %codex-test)
+  =/  busy  (do ready [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  reply  (finished 200 ~ (codex-answer 'Saved' 1 1))
+  =/  answered  +:(on-arvo:busy (request-wire busy %question %q1 1) reply)
+  =/  out  (do ready [%clear-account %codex])
+  =/  check
+    |=  [core=agent:gall change=? notice=tape count=@ud]
+    ^-  tang
+    =/  submitted
+      ?:  change
+        =.  core  (do core [%request-change %plan %library profile 'Rename' %.n])
+        (post-form core 'start-change' 'change-id=plan')
+      =/  fields  'return=review&owner=~zod&stack=s1&item=c1&question=Explain&model=codex-test&max-bytes=65536&excerpt-bytes=32768&mode=ask'
+      (post-form core 'ask-card' (cat 3 fields (version-query core %card ~zod %s1 %c1)))
+    =/  html  (trip q:(need data.res.submitted))
+    ;:  weld
+      (expect-eq !>(%.y) !>(?=(^ (find notice html))))
+      (expect-eq !>(count) !>((lent (requests cards.submitted))))
+      ?.  ?&(change =(out core))  ~
+      (expect-eq !>(%.y) !>(?=(^ (find "Sign in to resume this request." html))))
+    ==
+  ;:  weld
+    (check ready %.n "Request dispatched." 1)
+    (check busy %.n "Request queued." 0)
+    (check out %.n "Request queued. Sign in to resume it." 0)
+    (check answered %.n "Reused a saved answer." 0)
+    (check ready %.y "Request dispatched." 1)
+    (check busy %.y "Request queued." 0)
+    (check out %.y "Request queued. Sign in to resume it." 0)
   ==
 ::
 ++  test-account-change-settles-only-queued-work
@@ -4056,13 +4165,21 @@
     |=  clear=?
     ^-  tang
     =^  removed  core  ?:(clear (run core [%clear-account %codex]) [~ core])
+    =/  paused  (need (peek-work core %question %root %q2))
     =^  imported  core  (run core [%import-account %codex %api-key 'replacement' '' 'b' ~ ''])
     =/  running  (~(got by questions:(peek-ai core)) %q1)
-    =^  released  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Answer' 1 1)))
+    =^  released  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Answer' 1 1)))
     =/  after  (peek-ai core)
     =/  question  (~(got by questions.after) %q2)
     =/  change  (~(got by changes.after) %plan)
     =/  retried  (run core [%retry-change %plan])
+    ?:  clear
+      ;:  weld
+        (expect-eq !>([%queued `%sign-in-required]) !>([execution stop-reason]:paused))
+        (expect-eq !>(~) !>((cancels (weld removed imported))))
+        (expect-eq !>(1) !>((lent (requests released))))
+        (expect-eq !>(%.y) !>(?|(=(%working status.question) =(%working status.change))))
+      ==
     ;:  weld
       (expect-eq !>(~) !>((cancels (weld removed imported))))
       (expect-eq !>(%working) !>(status.running))
@@ -4072,7 +4189,7 @@
       (expect-eq !>([%failed 'account-changed' 0]) !>([status response attempt]:change))
       (expect-eq !>(%failed) !>(execution:(need (peek-work core %question %root %q2))))
       (expect-eq !>(%failed) !>(execution:(need (peek-work core %change %root %plan))))
-      (expect-eq !>(%.y) !>(?=(^ (request-on -.retried (request-wire %change %plan 1)))))
+      (expect-eq !>(%.y) !>(?=(^ (request-on -.retried (request-wire +.retried %change %plan 1)))))
     ==
   ;:  weld
     (expect-eq !>(%pending) !>(status:(~(got by questions.waiting) %q2)))
@@ -4092,7 +4209,7 @@
   =.  core  (do core [%import-account %codex %oauth 'old' 'refresh' 'acct-1' `(add fixed-now ~m3) ''])
   =.  core  (do core plan)
   =/  rotated  (on-arvo:core /seer-renew/codex/1 (finished 200 ~ codex-token-body))
-  =/  wire  (request-wire %change %plan 1)
+  =/  wire  (request-wire core %change %plan 1)
   ;:  weld
     (expect-eq !>(%pending) !>(status:(~(got by changes:(peek-ai signed-out)) %plan)))
     (expect-eq !>(%.y) !>(?=(^ (request-on -.first wire))))
@@ -4152,7 +4269,7 @@
   =.  core  +:(on-arvo:core /seer-catalog/claude/1 (finished 200 ~ (catalog-body 'claude-test' 'Claude Test')))
   =/  profile  (~(got by models:(peek-ai core)) %claude-claude-test)
   =^  asked  core  (run core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
-  =/  request  (need (request-on asked (request-wire %question %q1 1)))
+  =/  request  (need (request-on asked (request-wire core %question %q1 1)))
   =^  replaced  core
     (run core [%import-account %claude %oauth 'third-access' 'third-refresh' 'acct' `in-one-hour 'user:inference'])
   =^  stale  core  (on-arvo:core /seer-renew/claude/1 (finished 200 ~ token-body))
@@ -4278,7 +4395,7 @@
   ^-  tang
   =/  started  connected-question
   =/  core  core.started
-  =^  cards  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Because.' 10 5)))
+  =^  cards  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Because.' 10 5)))
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
   =/  page  (peek-read core %*(. read-query kind %question, id `%q1))
@@ -4299,7 +4416,7 @@
 ++  test-activity-counts-a-provider-reply-once
   ^-  tang
   =/  core  core:connected-question
-  =/  route  (request-wire %question %q1 1)
+  =/  route  (request-wire core %question %q1 1)
   =.  core  +:(on-arvo:core route (finished 200 ~ (codex-answer 'Café' 10 5)))
   =.  core  +:(on-arvo:core route (finished 200 ~ (codex-answer 'Late reply' 1 1)))
   =/  page  -:(get-blob core owner '/apps/seer/activity')
@@ -4420,7 +4537,7 @@
   =/  completed  (reply +.init cid text)
   =/  question  (~(got by questions:(peek-ai +.completed)) %q1)
   =/  invalid  (reply +.init cid 'not JSON')
-  =/  late  (on-arvo:(when +.init (add fixed-now ~m3)) (deadline-wire %question %q1 1) wake)
+  =/  late  (on-arvo:(when +.init (add fixed-now ~m3)) (deadline-wire +.init %question %q1 1) wake)
   =/  blocked  (with-toil 6 |.((run core act)))
   =/  before  (need (peek-work pending %question %root %q1))
   =/  renewed  +:(on-agent:+.init route [%fact %toil-turn-event !>([%init 0])])
@@ -4639,7 +4756,7 @@
   =/  core  core.started
   =/  status-of  |=(c=agent:gall status:(~(got by questions:(peek-ai c)) %q1))
   =/  reason-of  |=(c=agent:gall response:(~(got by questions:(peek-ai c)) %q1))
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 1) (finished 429 ~ 'slow down'))
   =/  limited  [(status-of core) (reason-of core)]
   =/  limited-job  (need (peek-work core %question %root %q1))
   =^  retry-one  core  (run core [%retry-card-question %q1])
@@ -4651,26 +4768,26 @@
         (message-item:stream ~['{"answer":"yes","citations":[]}'])
         (completed-event:stream 1 1)
     ==
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 2) (finished 200 ~ tool-call))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 2) (finished 200 ~ tool-call))
   =/  tooled  [(status-of core) (reason-of core)]
   =^  retry-two  core  (run core [%retry-card-question %q1])
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 3) (finished 200 ~ (codex-stream 'plain prose' 1 1)))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 3) (finished 200 ~ (codex-stream 'plain prose' 1 1)))
   =/  prose  [(status-of core) (reason-of core)]
   =^  retry-three  core  (run core [%retry-card-question %q1])
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 4) (finished 503 ~ 'down'))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 4) (finished 503 ~ 'down'))
   =/  down  [(status-of core) (reason-of core)]
   =^  retry-four  core  (run core [%retry-card-question %q1])
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 5) cancelled)
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 5) cancelled)
   =/  gone  [(status-of core) (reason-of core)]
   =^  retry-five  core  (run core [%retry-card-question %q1])
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 6) (finished 401 ~ 'nope'))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 6) (finished 401 ~ 'nope'))
   =/  refused  [(status-of core) (reason-of core)]
   ;:  weld
     (expect-eq !>([%failed 'provider-rate-limited']) !>(limited))
     (expect-eq !>(%.y) !>(retryable.limited-job))
     (expect-eq !>(%working) !>(status.second))
     (expect-eq !>(2) !>(attempt.second))
-    (expect-eq !>(%.y) !>(?=(^ (request-on retry-one (request-wire %question %q1 2)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on retry-one (request-wire core %question %q1 2)))))
     (expect-eq !>([%failed 'invalid-provider-output']) !>(tooled))
     (expect-eq !>([%failed 'invalid-provider-output']) !>(prose))
     (expect-eq !>([%failed 'provider-unavailable']) !>(down))
@@ -4686,15 +4803,15 @@
   =/  started  connected-question
   =/  core  core.started
   =/  before  (peek-ai core)
-  =^  stale  core  (on-arvo:core (request-wire %question %q1 2) (finished 200 ~ (codex-answer 'Wrong attempt' 1 1)))
+  =^  stale  core  (on-arvo:core (request-wire core %question %q1 2) (finished 200 ~ (codex-answer 'Wrong attempt' 1 1)))
   =/  unchanged  (peek-ai core)
-  =^  early-deadline  core  (on-arvo:core (deadline-wire %question %q1 2) wake)
+  =^  early-deadline  core  (on-arvo:core (deadline-wire core %question %q1 2) wake)
   =/  still-working  (~(got by questions:(peek-ai core)) %q1)
-  =^  answer  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Because.' 10 5)))
+  =^  answer  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Because.' 10 5)))
   =/  answered  (peek-ai core)
-  =^  late  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Late answer' 1 1)))
+  =^  late  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Late answer' 1 1)))
   =/  after-late  (peek-ai core)
-  =^  late-deadline  core  (on-arvo:core (deadline-wire %question %q1 1) wake)
+  =^  late-deadline  core  (on-arvo:core (deadline-wire core %question %q1 1) wake)
   =/  after-deadline  (~(got by questions:(peek-ai core)) %q1)
   ;:  weld
     (expect-eq !>(~) !>((passes stale)))
@@ -4706,6 +4823,46 @@
     (expect-eq !>(answered) !>(after-late))
     (expect-eq !>(~) !>((passes late-deadline)))
     (expect-eq !>(%answered) !>(status.after-deadline))
+  ==
+::
+++  test-recreated-question-fences-iris
+  ^-  tang
+  =/  started  connected-question
+  =/  core  core.started
+  =/  old  (need (wire-headed cards.started %seer-request))
+  =^  removed  core  (run core [%delete-card-question %q1])
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =^  sent  core  (run core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  current  (need (wire-headed sent %seer-request))
+  =/  late  (finished 200 ~ (codex-answer 'Old' 1 1))
+  =.  core  +:(on-arvo:core old late)
+  =.  core  +:(on-arvo:core /seer-request/question/q1/1 late)
+  =/  waiting  (~(got by questions:(peek-ai core)) %q1)
+  =/  stale  (deadline-wire core.started %question %q1 1)
+  =/  due  (when core (add fixed-now ~m3))
+  =/  ignored  +:(on-arvo:due stale wake)
+  =.  core  +:(on-arvo:core current (finished 200 ~ (codex-answer 'New' 1 1)))
+  ;:  weld
+    (expect-eq !>(~[old]) !>((cancels removed)))
+    (expect-eq !>(%.n) !>(=(old current)))
+    (expect-eq !>([%working 1]) !>([status attempt]:waiting))
+    (expect-eq !>(waiting) !>((~(got by questions:(peek-ai ignored)) %q1)))
+    (expect-eq !>('New') !>(response:(~(got by questions:(peek-ai core)) %q1)))
+  ==
+::
+++  test-reload-fences-uncorrelated-request
+  ^-  tang
+  =/  core  ag
+  =/  st  (saved core:connected-question)
+  =/  key=entity-key  [%question ~zod %root %q1]
+  =/  job  (~(got by jobs.operating.st) key)
+  =.  jobs.operating.st  (~(put by jobs.operating.st) key job(policy-version 1))
+  =^  moves  core  (on-load:core !>([%4 st]))
+  =/  settled  (need (peek-work core %question %root %q1))
+  ;:  weld
+    (expect-eq !>(~[/seer-request/question/q1/1]) !>((cancels moves)))
+    (expect-eq !>(~) !>((requests moves)))
+    (expect-eq !>([%failed %unknown]) !>([execution effect]:settled))
   ==
 ::
 ++  test-recreated-provider-work-ignores-old-wakes
@@ -4720,8 +4877,8 @@
   =/  asked  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Second' ~ 65.536 32.768])
   =/  planned  (do core [%request-change %plan %library profile 'Second' %.y])
   =/  at  (add fixed-now ~m3)
-  =^  old-question  asked  (on-arvo:~(. asked %*(. bol now at)) (deadline-wire %question %q1 1) wake)
-  =^  old-plan  planned  (on-arvo:~(. planned %*(. bol now at)) (deadline-wire %change %plan 1) wake)
+  =^  old-question  asked  (on-arvo:~(. asked %*(. bol now at)) (deadline-wire core %question %q1 1) wake)
+  =^  old-plan  planned  (on-arvo:~(. planned %*(. bol now at)) (deadline-wire core %change %plan 1) wake)
   ;:  weld
     (expect-eq !>(~) !>((cancels old-question)))
     (expect-eq !>(~) !>((cancels old-plan)))
@@ -4733,16 +4890,16 @@
   ^-  tang
   =/  due  (add fixed-now ~m3)
   =/  core  (when core:connected-question due)
-  =^  reply  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Late' 1 1)))
+  =^  reply  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Late' 1 1)))
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
-  =^  timer  core  (on-arvo:core (deadline-wire %question %q1 1) wake)
+  =^  timer  core  (on-arvo:core (deadline-wire core %question %q1 1) wake)
   =/  plan  (finish-card-plan (when pending-card-plan due) %c1)
   =/  change  (~(got by changes:(peek-ai plan)) %plan)
   =/  planned  (need (peek-work plan %change %root %plan))
   =/  web  (web-source (do ag [%new-stack %s1 'Stack' ~]) %page 'https://example.com/a')
   =/  page  (when core.web (add fixed-now ~s20))
-  =^  redirect  page  (on-arvo:page (request-wire %context %page 1) (finished 302 ~[['Location' '/next']] ''))
+  =^  redirect  page  (on-arvo:page (request-wire page %context %page 1) (finished 302 ~[['Location' '/next']] ''))
   =/  source  (~(got by contexts:(peek-ai page)) %page)
   ;:  weld
     (expect-eq !>([%failed 'timeout' %unknown]) !>([status.question response.question effect.job]))
@@ -4758,7 +4915,7 @@
     |=  [core=agent:gall kind=?(%question %change) id=@tas]
     ^-  tang
     =.  core  (when core (add fixed-now ~m3))
-    =.  core  +:(on-arvo:core (deadline-wire kind id 1) wake)
+    =.  core  +:(on-arvo:core (deadline-wire core kind id 1) wake)
     =/  job  (need (peek-work core kind %root id))
     =/  receipts
       %+  skim  ~(val by receipts.operating:(saved core))
@@ -4776,7 +4933,7 @@
   =/  check
     |=  [core=agent:gall kind=?(%question %change) id=@tas reply=sign-arvo reason=@tas]
     ^-  tang
-    =.  core  +:(on-arvo:core (request-wire kind id 1) reply)
+    =.  core  +:(on-arvo:core (request-wire core kind id 1) reply)
     =/  job  (need (peek-work core kind %root id))
     =/  retry=action  ?:(=(%question kind) [%retry-card-question id] [%retry-change id])
     =.  core  (do core retry)
@@ -4808,7 +4965,7 @@
   =/  started  connected-question
   =/  core  core.started
   =.  core  ~(. core %*(. bol now (add fixed-now ~m3)))
-  =^  cards  core  (on-arvo:core (deadline-wire %question %q1 1) wake)
+  =^  cards  core  (on-arvo:core (deadline-wire core %question %q1 1) wake)
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
   ;:  weld
@@ -4817,7 +4974,7 @@
     (expect-eq !>(%failed) !>(execution.job))
     (expect-eq !>(%unknown) !>(effect.job))
     (expect-eq !>(`%timeout) !>(stop-reason.job))
-    (expect-eq !>(%.y) !>((cancel-on cards (request-wire %question %q1 1))))
+    (expect-eq !>(%.y) !>((cancel-on cards (request-wire core %question %q1 1))))
     (expect-eq !>(~) !>((requests cards)))
   ==
 ::
@@ -4866,7 +5023,7 @@
   =/  job  (need (peek-work later %question %root %q1))
   =/  settled  (saved later)
   =/  again  +:(on-load:later on-save:later)
-  =^  late  later  (on-arvo:later (deadline-wire %question %q1 1) wake)
+  =^  late  later  (on-arvo:later (deadline-wire later %question %q1 1) wake)
   ;:  weld
     (expect-eq !>(%working) !>(status.untouched))
     (expect-eq !>(~) !>((cancels early)))
@@ -4875,14 +5032,14 @@
     (expect-eq !>(%unknown) !>(effect.job))
     (expect-eq !>(~) !>(changed.operating.settled))
     (expect-eq !>(settled) !>((saved again)))
-    (expect-eq !>(%.y) !>((cancel-on cards (request-wire %question %q1 1))))
+    (expect-eq !>(%.y) !>((cancel-on cards (request-wire core %question %q1 1))))
     (expect-eq !>(~) !>((cancels late)))
   ==
 ::
 ++  test-delete-question-cancels-only-running-request
   ^-  tang
   =/  core  core:connected-question
-  =/  wire  (request-wire %question %q1 1)
+  =/  wire  (request-wire core %question %q1 1)
   =/  answer  (finished 200 ~ (codex-answer 'Late' 1 1))
   =/  done  +:(on-arvo:core wire answer)
   =/  settled  (run done [%delete-card-question %q1])
@@ -4919,12 +5076,12 @@
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
   =^  late  core
-    (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ '{"answer":"late","citations":[]}'))
+    (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ '{"answer":"late","citations":[]}'))
   =/  after  (~(got by questions:(peek-ai core)) %q1)
   =/  repeat  (command-for core [%cancel-work [%question ~zod %root %q1]])
   =.  core  (do-command core repeat)
   ;:  weld
-    (expect-eq !>(~[(request-wire %question %q1 1)]) !>((cancels cards)))
+    (expect-eq !>(~[(request-wire core %question %q1 1)]) !>((cancels cards)))
     (expect-eq !>(%failed) !>(status.question))
     (expect-eq !>('cancelled') !>(response.question))
     (expect-eq !>(%cancelled) !>(execution.job))
@@ -4939,9 +5096,9 @@
   ^-  tang
   =/  started  connected-question
   =/  core  core.started
-  =^  small  core  (on-arvo:core (request-wire %question %q1 1) (progress 1.000))
+  =^  small  core  (on-arvo:core (request-wire core %question %q1 1) (progress 1.000))
   =/  still-working  (~(got by questions:(peek-ai core)) %q1)
-  =^  cards  core  (on-arvo:core (request-wire %question %q1 1) (progress 262.145))
+  =^  cards  core  (on-arvo:core (request-wire core %question %q1 1) (progress 262.145))
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =/  job  (need (peek-work core %question %root %q1))
   ;:  weld
@@ -4950,7 +5107,7 @@
     (expect-eq !>(%failed) !>(status.question))
     (expect-eq !>('output-limit') !>(response.question))
     (expect-eq !>([%failed %unknown `%output-limit]) !>([execution effect stop-reason]:job))
-    (expect-eq !>(%.y) !>((cancel-on cards (request-wire %question %q1 1))))
+    (expect-eq !>(%.y) !>((cancel-on cards (request-wire core %question %q1 1))))
   ==
 ::
 ::  a body past its cap is refused whether it streams in or arrives
@@ -4966,7 +5123,7 @@
     (en:json:html (pairs:enjs:format (snoc fields ['padding' s+(crip (reap size 'x'))])))
   =/  core  core:connected-question
   =^  ignored  core
-    %+  on-arvo:core  (request-wire %question %q1 1)
+    %+  on-arvo:core  (request-wire core %question %q1 1)
     (finished 200 ~ (codex-answer (crip (reap 270.000 'x')) 10 5))
   =/  question  (~(got by questions:(peek-ai core)) %q1)
   =^  ignored  core  (run core [%request-login %login-codex %codex])
@@ -5004,7 +5161,7 @@
     |=  [code=@ud headers=header-list:http]
     ::  The stream ends in zero bytes, which the atom alone cannot count.
     =/  res=sign-arvo  [%iris %http-response %finished [code headers] `['text/plain' 131.073 'Text']]
-    =^  cards  core  (on-arvo:core (request-wire %context %page 1) res)
+    =^  cards  core  (on-arvo:core (request-wire core %context %page 1) res)
     =/  page  (~(got by contexts:(peek-ai core)) %page)
     [status.page error.page (lent (requests cards))]
   ;:  weld
@@ -5021,12 +5178,12 @@
   =^  local-cards  core  (web-source core %local 'http://localhost/x')
   =^  numeric-cards  core  (web-source core %numeric 'http://10.0.0.1/')
   =^  cards  core  (web-source core %public 'https://example.com/page')
-  =/  request  (need (request-on cards (request-wire %context %public 1)))
+  =/  request  (need (request-on cards (request-wire core %context %public 1)))
   =/  contexts  contexts:(peek-ai core)
   =/  query  %*(. read-query kind %context, context `[%stack ~zod %s1 ~], id `%public)
   =/  first  (peek-read core query)
-  =^  moved  core  (on-arvo:core (request-wire %context %public 1) (finished 301 ~[['Location' 'https://example.com/moved']] ''))
-  =/  hop  (need (request-on moved (request-wire %context %public 1)))
+  =^  moved  core  (on-arvo:core (request-wire core %context %public 1) (finished 301 ~[['Location' 'https://example.com/moved']] ''))
+  =/  hop  (need (request-on moved (request-wire core %context %public 1)))
   =/  job  (need (peek-work core %context %root %public))
   =/  next  (peek-read core query(since `(json-text first 'watermark')))
   =/  hops
@@ -5035,7 +5192,7 @@
   =/  html
     '<html><head><title>Moved</title><script>track()</script></head><body><h1>Title</h1><p>Hello &amp; welcome</p></body></html>'
   =.  core  (do core [%rename-context-source %public 'Renamed during fetch'])
-  =^  done  core  (on-arvo:core (request-wire %context %public 1) (finished 200 ~[['content-type' 'text/html; charset=utf-8']] html))
+  =^  done  core  (on-arvo:core (request-wire core %context %public 1) (finished 200 ~[['content-type' 'text/html; charset=utf-8']] html))
   =/  source  (~(got by contexts:(peek-ai core)) %public)
   =/  text  (snapshot-text core (need snapshot.source))
   ;:  weld
@@ -5049,7 +5206,7 @@
     (expect-eq !>(1) !>(attempt:(~(got by contexts) %public)))
     (expect-eq !>(%'GET') !>(method.request))
     (expect-eq !>('https://example.com/page') !>(url.request))
-    (expect-eq !>(`(add fixed-now ~s20)) !>((wait-on cards (deadline-wire %context %public 1))))
+    (expect-eq !>(`(add fixed-now ~s20)) !>((wait-on cards (deadline-wire core %context %public 1))))
     (expect-eq !>(%'GET') !>(method.hop))
     (expect-eq !>('https://example.com/moved') !>(url.hop))
     (expect-eq !>(1) !>(redirects.job))
@@ -5072,37 +5229,37 @@
   =/  source-of  |=([c=agent:gall id=@tas] (~(got by contexts:(peek-ai c)) id))
   =/  outcome  |=([c=agent:gall id=@tas] =/(s (source-of c id) [status.s error.s]))
   =^  ignored  core  (web-source core %bounce 'https://example.com/bounce')
-  =^  ignored  core  (on-arvo:core (request-wire %context %bounce 1) (finished 302 ~[['location' 'http://localhost/secret']] ''))
+  =^  ignored  core  (on-arvo:core (request-wire core %context %bounce 1) (finished 302 ~[['location' 'http://localhost/secret']] ''))
   =/  bounced  (outcome core %bounce)
   =^  ignored  core  (web-source core %relative 'https://example.com/relative')
-  =^  ignored  core  (on-arvo:core (request-wire %context %relative 1) (finished 302 ~[['location' 'elsewhere']] ''))
+  =^  ignored  core  (on-arvo:core (request-wire core %context %relative 1) (finished 302 ~[['location' 'elsewhere']] ''))
   =/  relative  (outcome core %relative)
   =^  ignored  core  (web-source core %loop 'https://example.com/loop')
   =.  core
     =/  hops=@ud  6
     |-
     ?:  =(0 hops)  core
-    =^  ignored  core  (on-arvo:core (request-wire %context %loop 1) (finished 301 ~[['location' 'https://example.com/loop']] ''))
+    =^  ignored  core  (on-arvo:core (request-wire core %context %loop 1) (finished 301 ~[['location' 'https://example.com/loop']] ''))
     $(hops (dec hops))
   =/  looped  (outcome core %loop)
   =^  ignored  core  (web-source core %missing 'https://example.com/missing')
-  =^  ignored  core  (on-arvo:core (request-wire %context %missing 1) (finished 404 ~ 'nothing'))
+  =^  ignored  core  (on-arvo:core (request-wire core %context %missing 1) (finished 404 ~ 'nothing'))
   =/  missing  (outcome core %missing)
   =^  retried  core  (run core [%retry-context-source %missing])
   =/  retrying  (source-of core %missing)
-  =^  ignored  core  (on-arvo:core (request-wire %context %missing 2) (finished 503 ~ 'down'))
+  =^  ignored  core  (on-arvo:core (request-wire core %context %missing 2) (finished 503 ~ 'down'))
   =/  down  (outcome core %missing)
   =^  ignored  core  (web-source core %slow 'https://example.com/slow')
-  =^  slow-cards  core  (on-arvo:core (deadline-wire %context %slow 1) wake)
+  =^  slow-cards  core  (on-arvo:core (deadline-wire core %context %slow 1) wake)
   =/  slow  (outcome core %slow)
   =^  ignored  core  (web-source core %big 'https://example.com/big')
-  =^  big-cards  core  (on-arvo:core (request-wire %context %big 1) (progress 131.073))
+  =^  big-cards  core  (on-arvo:core (request-wire core %context %big 1) (progress 131.073))
   =/  big  (outcome core %big)
   =^  ignored  core  (web-source core %gone 'https://example.com/gone')
-  =^  ignored  core  (on-arvo:core (request-wire %context %gone 1) cancelled)
+  =^  ignored  core  (on-arvo:core (request-wire core %context %gone 1) cancelled)
   =/  gone  (outcome core %gone)
   =^  ignored  core  (web-source core %empty 'https://example.com/empty')
-  =^  ignored  core  (on-arvo:core (request-wire %context %empty 1) (finished 200 ~[['content-type' 'text/html']] '<html><script>only()</script></html>'))
+  =^  ignored  core  (on-arvo:core (request-wire core %context %empty 1) (finished 200 ~[['content-type' 'text/html']] '<html><script>only()</script></html>'))
   =/  empty  (outcome core %empty)
   ;:  weld
     (expect-eq !>([%failed 'destination-rejected']) !>(bounced))
@@ -5112,12 +5269,12 @@
     (expect-eq !>([%failed 'fetch-failed']) !>(missing))
     (expect-eq !>(%working) !>(status.retrying))
     (expect-eq !>(2) !>(attempt.retrying))
-    (expect-eq !>(%.y) !>(?=(^ (request-on retried (request-wire %context %missing 2)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on retried (request-wire core %context %missing 2)))))
     (expect-eq !>([%failed 'provider-unavailable']) !>(down))
     (expect-eq !>([%failed 'timeout']) !>(slow))
-    (expect-eq !>(%.y) !>((cancel-on slow-cards (request-wire %context %slow 1))))
+    (expect-eq !>(%.y) !>((cancel-on slow-cards (request-wire core %context %slow 1))))
     (expect-eq !>([%failed 'output-limit']) !>(big))
-    (expect-eq !>(%.y) !>((cancel-on big-cards (request-wire %context %big 1))))
+    (expect-eq !>(%.y) !>((cancel-on big-cards (request-wire core %context %big 1))))
     (expect-eq !>([%failed 'unreachable']) !>(gone))
     (expect-eq !>([%failed 'fetch-failed']) !>(empty))
   ==
@@ -5172,9 +5329,9 @@
   =^  ignored  core  (web-source core fetched 'https://example.com/a')
   =^  ignored  core  (web-source core slow 'https://example.com/b')
   =^  ignored  core
-    %+  on-arvo:core  (request-wire %context fetched 1)
+    %+  on-arvo:core  (request-wire core %context fetched 1)
     (finished 200 ~[['content-type' 'text/plain']] 'Hello')
-  =^  ignored  core  (on-arvo:core (deadline-wire %context slow 1) wake)
+  =^  ignored  core  (on-arvo:core (deadline-wire core %context slow 1) wake)
   =/  outcome
     |=  id=@tas
     =/  source  (~(got by contexts:(peek-ai core)) id)
@@ -5245,7 +5402,7 @@
     (expect-eq !>(%working) !>(status.working))
     (expect-eq !>(1) !>(attempt.working))
     (expect-eq !>(`(add fixed-now login-window:oa)) !>(deadline.working))
-    (expect-eq !>(`(add fixed-now login-window:oa)) !>((wait-on cards (deadline-wire %login %login-codex 1))))
+    (expect-eq !>(`(add fixed-now login-window:oa)) !>((wait-on cards (login-deadline-wire %login-codex 1))))
     (expect-eq !>(%challenge) !>(status.challenge))
     (expect-eq !>(codex-device-page:oa) !>(auth-url.challenge))
     (expect-eq !>('ABCD-EFGH') !>(user-code.challenge))
@@ -5344,7 +5501,7 @@
   =^  polling  core  (on-arvo:core (poll-wire %login-codex 1) wake)
   =/  poll  (need (wire-headed polling %seer-login))
   =^  expired-cards  core
-    (on-arvo:(when core (add fixed-now login-window:oa)) (deadline-wire %login %login-codex 1) wake)
+    (on-arvo:(when core (add fixed-now login-window:oa)) (login-deadline-wire %login-codex 1) wake)
   =/  expired  (~(got by (peek-logins core)) %login-codex)
   =^  late  core
     (on-arvo:core poll (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
@@ -5398,10 +5555,10 @@
   =.  core  (at-time core (add fixed-now ~m10))
   =.  core  (do core [%request-login %login-codex %codex])
   =/  second  (~(got by (peek-logins core)) %login-codex)
-  =^  ignored  core  (on-arvo:(when core first) (deadline-wire %login %login-codex 1) wake)
+  =^  ignored  core  (on-arvo:(when core first) (login-deadline-wire %login-codex 1) wake)
   =/  spared  (~(got by (peek-logins core)) %login-codex)
   =^  ignored  core
-    (on-arvo:(when core (need deadline.second)) (deadline-wire %login %login-codex 1) wake)
+    (on-arvo:(when core (need deadline.second)) (login-deadline-wire %login-codex 1) wake)
   =/  expired  (~(got by (peek-logins core)) %login-codex)
   ;:  weld
     (expect-eq !>(1) !>(attempt.second))
@@ -5571,7 +5728,7 @@
 ::
 ++  test-retry-before-provider-dispatch
   ^-  tang
-  =/  failed  +:(on-arvo:core:connected-question (request-wire %question %q1 1) (finished 503 ~ 'down'))
+  =/  failed  +:(on-arvo:core:connected-question (request-wire core:connected-question %question %q1 1) (finished 503 ~ 'down'))
   =/  previous  (need (peek-work failed %question %root %q1))
   =/  failures
     %+  skim  ~(val by receipts.operating:(saved failed))
@@ -5579,7 +5736,7 @@
   =/  queued  (do (do failed [%clear-account %codex]) [%retry-card-question %q1])
   =/  profile  (~(got by models:(peek-ai failed)) %codex-test)
   =/  other  (do failed [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
-  =.  other  +:(on-arvo:other (request-wire %question %q2 1) (finished 200 ~ (codex-answer 'Saved' 1 1)))
+  =.  other  +:(on-arvo:other (request-wire other %question %q2 1) (finished 200 ~ (codex-answer 'Saved' 1 1)))
   =^  moves  other  (run other [%retry-card-question %q1])
   =/  check
     |=  core=agent:gall
@@ -5591,7 +5748,7 @@
     ;:  weld
       (expect-eq !>(%.n) !>(=(packet.previous packet.job)))
       (expect-eq !>([packet.question `prompt-digest.packet]) !>([packet packet-digest]:job))
-      (expect-eq !>([2 ~ ~ %.n 0]) !>([attempt deadline stop-reason retryable invocations]:job))
+      (expect-eq !>([attempt.question ~ %.n 0]) !>([attempt deadline retryable invocations]:job))
     ==
   =/  waiting  (need (peek-work queued %question %root %q1))
   =/  reused  (need (peek-work other %question %root %q1))
@@ -5616,7 +5773,7 @@
   =/  pending  (need (peek-work core %question %root %q2))
   =.  core  (when core (add fixed-now ~s1))
   =.  core  (do core [%ask-card %q3 ~zod %s1 %c1 %ask profile 'Explain more' ~ 65.536 32.768])
-  =^  cards  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Explanation' 10 5)))
+  =^  cards  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Explanation' 10 5)))
   =/  questions  questions:(peek-ai core)
   =/  original  (~(got by questions) %q1)
   =/  reused  (~(got by questions) %q2)
@@ -5627,7 +5784,7 @@
     (expect-eq !>([%answered 'Explanation' citations.original]) !>([status response citations]:reused))
     (expect-eq !>([%succeeded 0 ~]) !>([execution attempt deadline]:job))
     (expect-eq !>(1) !>(reuse-count.learning:(saved core)))
-    (expect-eq !>(~[(request-wire %question %q3 1)]) !>((turn (requests cards) |=([w=path *] ^-(path w)))))
+    (expect-eq !>(~[(request-wire core %question %q3 1)]) !>((turn (requests cards) |=([w=path *] ^-(path w)))))
   ==
 ::
 ::  Exact retained asks avoid a second invocation; changed inputs cannot reuse.
@@ -5636,7 +5793,7 @@
   ^-  tang
   =/  started  connected-question
   =/  core  core.started
-  =^  ignored  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Qualified explanation' 10 5)))
+  =^  ignored  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Qualified explanation' 10 5)))
   =/  completed  (need (peek-work core %question %root %q1))
   =/  profile  (~(got by models:(peek-ai core)) %codex-test)
   =^  reused-cards  core  (run core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
@@ -5662,7 +5819,7 @@
     (expect-eq !>(~) !>((lookup 'Qualified explanation')))
     (expect-eq !>(%working) !>(status.fresh))
     (expect-eq !>(1) !>(attempt.fresh))
-    (expect-eq !>(%.y) !>(?=(^ (request-on fresh-cards (request-wire %question %q3 1)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on fresh-cards (request-wire core %question %q3 1)))))
   ==
 ::
 ++  test-archived-question-packet
@@ -5673,8 +5830,8 @@
   =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
   =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain note' ~[[%note 0 ~ %.y %.y]] 65.536 32.768])
   =.  core  (do core [%remove-context-source %note])
-  =^  moves  core  (on-arvo:core (request-wire %question %q1 1) (finished 503 ~ 'down'))
-  =/  wire  (request-wire %question %q2 1)
+  =^  moves  core  (on-arvo:core (request-wire core %question %q1 1) (finished 503 ~ 'down'))
+  =/  wire  (request-wire core %question %q2 1)
   =/  answer  (finished 200 ~ (codex-answer 'From the note' 1 1))
   =/  revoked  (do core [%set-context-egress %note ~])
   =.  revoked  +:(on-arvo:revoked wire answer)
@@ -5705,7 +5862,7 @@
   =/  note  (~(got by contexts:(peek-ai core)) %note)
   =/  purge=action  [%purge-evidence (silt ~[(need snapshot.note)])]
   =.  core  (do core [%start-change %plan])
-  =/  wire  (request-wire %change %plan 1)
+  =/  wire  (request-wire core %change %plan 1)
   =/  failed  +:(on-arvo:core wire (finished 503 ~ 'down'))
   =/  normal  (run failed [%retry-change %plan])
   =/  op  (pairs:enjs:format ~[['kind' s+'rename-stack'] ['stack_id' s+'s1'] ['title' s+'New name'] ['original_title' s+'Stack']])
@@ -5735,7 +5892,7 @@
     ==
   ;:  weld
     (expect-eq !>('New name') !>((stack-title (need (peek-stack applied %s1)))))
-    (expect-eq !>(%.y) !>(?=(^ (request-on -.normal (request-wire %change %plan 2)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.normal (request-wire core %change %plan 2)))))
     (check applied %applied)
     (check ready %ready)
     (check rejected %rejected)
@@ -5752,7 +5909,7 @@
   =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
   =/  note  (~(got by contexts:(peek-ai core)) %note)
   =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~[[%note 0 ~ %.y %.y]] 65.536 32.768])
-  =/  wire  (request-wire %question %q1 1)
+  =/  wire  (request-wire core %question %q1 1)
   =/  answered  +:(on-arvo:core wire (finished 200 ~ (codex-answer 'Answer' 1 1)))
   =/  failed  +:(on-arvo:core wire (finished 503 ~ 'down'))
   =/  check
@@ -5782,14 +5939,14 @@
 ++  test-answer-reuse-after-catalog-relabel
   ^-  tang
   =/  result  (finished 200 ~ (codex-answer 'Café' 0 0))
-  =/  core  +:(on-arvo:core:connected-question (request-wire %question %q1 1) result)
+  =/  core  +:(on-arvo:core:connected-question (request-wire core:connected-question %question %q1 1) result)
   =.  core  (at-time core in-one-hour)
   =^  refresh  core  (run core [%refresh-catalog %codex])
   =.  core  +:(on-arvo:core (need (wire-headed refresh %seer-catalog)) (finished 200 ~ (catalog-body 'test' 'Renamed')))
   =/  profile  (~(got by models:(peek-ai core)) %codex-test)
   =/  ask=action  [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768]
   =^  sent  core  (run core ask)
-  =.  core  +:(on-arvo:core (request-wire %question %q2 1) result)
+  =.  core  +:(on-arvo:core (request-wire core %question %q2 1) result)
   =/  published  (need (peek-work core %question %root %q2))
   =^  repeated  core  (run core [%ask-card %q3 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
   =/  answer  (~(got by questions:(peek-ai core)) %q3)
@@ -5806,21 +5963,37 @@
     (expect-eq !>([%succeeded 0 0 ~]) !>([execution invocations consumed-output-bytes usage]:work))
   ==
 ::
+++  check-retry-from-memory
+  |=  [core=agent:gall expected=$?(%queued %running %blocked %succeeded %failed %cancelled)]
+  ^-  tang
+  =/  before  (need (peek-work core %question %root %q1))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =.  core  +:(on-arvo:core (request-wire core %question %q2 1) (finished 200 ~ (codex-answer 'Known' 2 1)))
+  =^  retry  core  (run core [%retry-card-question %q1])
+  =/  question  (~(got by questions:(peek-ai core)) %q1)
+  =/  work  (need (peek-work core %question %root %q1))
+  ;:  weld
+    (expect-eq !>([expected 1 0]) !>([execution invocations consumed-output-bytes]:before))
+    (expect-eq !>(~) !>((requests retry)))
+    (expect-eq !>('Known') !>(response.question))
+    (expect-eq !>(%.n) !>(=(packet.before packet.work)))
+    (expect-eq !>([packet.question ~ ~]) !>([packet stop-reason deadline]:work))
+    (expect-eq !>([%succeeded 0 0 ~]) !>([execution invocations consumed-output-bytes usage]:work))
+  ==
+::
 ++  test-retry-reuses-answer-without-charging-the-previous-call
   ^-  tang
   =/  core  core:connected-question
-  =.  core  +:(on-arvo:core (request-wire %question %q1 1) (finished 503 ~ 'down'))
-  =/  failed  (need (peek-work core %question %root %q1))
-  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
-  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
-  =.  core  +:(on-arvo:core (request-wire %question %q2 1) (finished 200 ~ (codex-answer 'Known' 2 1)))
-  =^  retry  core  (run core [%retry-card-question %q1])
-  =/  work  (need (peek-work core %question %root %q1))
+  =.  core  +:(on-arvo:core (request-wire core %question %q1 1) (finished 503 ~ 'down'))
+  (check-retry-from-memory core %failed)
+::
+++  test-stopped-question-retries-from-memory
+  ^-  tang
+  =/  core  core:connected-question
   ;:  weld
-    (expect-eq !>([%failed 1 0]) !>([execution invocations consumed-output-bytes]:failed))
-    (expect-eq !>(~) !>((requests retry)))
-    (expect-eq !>('Known') !>(response:(~(got by questions:(peek-ai core)) %q1)))
-    (expect-eq !>([%succeeded 0 0 ~]) !>([execution invocations consumed-output-bytes usage]:work))
+    (check-retry-from-memory (do core [%cancel-work [%question ~zod %root %q1]]) %cancelled)
+    (check-retry-from-memory (do core [%retire-operation-epoch ~]) %blocked)
   ==
 ::
 ++  test-purge-cancels-dependent-requests
@@ -5829,7 +6002,7 @@
   =.  core  (connect core %codex)
   =/  profile  (~(got by models:(peek-ai core)) %codex-test)
   =.  core  +:(web-source core %page 'https://example.com/page')
-  =.  core  +:(on-arvo:core (request-wire %context %page 1) (finished 200 ~ 'Evidence'))
+  =.  core  +:(on-arvo:core (request-wire core %context %page 1) (finished 200 ~ 'Evidence'))
   =.  core  (do core [%set-context-egress %page (silt ~[%codex])])
   =/  page  (~(got by contexts:(peek-ai core)) %page)
   =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~[[%page 0 ~ %.y %.y]] 65.536 32.768])
@@ -5843,12 +6016,12 @@
   =^  moves  core  (run core purge)
   =/  job  (need (peek-work core %question %root %q1))
   =/  leave=card:agent:gall  [%pass /shared-fetch/file/(scot %ud generation.file) %agent [~nec %seer] %leave ~]
-  =^  late  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Late' 1 1)))
+  =^  late  core  (on-arvo:core (request-wire core %question %q1 1) (finished 200 ~ (codex-answer 'Late' 1 1)))
   =^  repeated  core  (run (when core in-one-hour) purge)
   ;:  weld
     (expect-eq !>(2) !>((lent (cancels moves))))
-    (expect-eq !>(%.y) !>((cancel-on moves (request-wire %question %q1 1))))
-    (expect-eq !>(%.y) !>((cancel-on moves (request-wire %context %page 2))))
+    (expect-eq !>(%.y) !>((cancel-on moves (request-wire core %question %q1 1))))
+    (expect-eq !>(%.y) !>((cancel-on moves (request-wire core %context %page 2))))
     (expect-eq !>(%.y) !>((lien moves |=(c=card:agent:gall =(c leave)))))
     (expect-eq !>(~) !>(outstanding-keens:(saved core)))
     (expect-eq !>([%failed %unknown]) !>([execution effect]:job))
@@ -5878,7 +6051,7 @@
     (expect-eq !>(~) !>((requests denied-cards)))
     (expect-eq !>(%working) !>(status.allowed))
     (expect-eq !>(%.y) !>(?=(^ packet.allowed)))
-    (expect-eq !>(%.y) !>(?=(^ (request-on allowed-cards (request-wire %question %allowed 1)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on allowed-cards (request-wire core %question %allowed 1)))))
   ==
 ::
 ++  test-bounded-library-omissions
@@ -6229,7 +6402,7 @@
   ^-  agent:gall
   =/  text  (en:json:html (pairs:enjs:format ~[['summary' s+summary] ['operations' a+ops] ['citations' a+~]]))
   =/  body  (codex-stream text 10 5)
-  +:(on-arvo:core (request-wire %change %plan 1) (finished 200 ~ body))
+  +:(on-arvo:core (request-wire core %change %plan 1) (finished 200 ~ body))
 ::
 ++  test-provider-card-plan-approval
   ^-  tang
@@ -6279,7 +6452,7 @@
           '{"kind":"queue-card","stack_id":"s1","card_id":"c","original_title":"C","original_front":" ","original_back":""}],"citations":[]}'
       ==
     =/  body  (codex-stream text 10 5)
-    +:(on-arvo:core (request-wire %change %plan 1) (finished 200 ~ body))
+    +:(on-arvo:core (request-wire core %change %plan 1) (finished 200 ~ body))
   =/  rejected
     |=  extra=@t
     ^-  tang
@@ -6313,9 +6486,47 @@
     (expect-eq !>((peek-stack core %s1)) !>((peek-stack omitted %s1)))
   ==
 ::
+++  test-change-freeze-failure-attempt
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%request-change %plan %library profile 'Rename' %.n])
+  =.  core  (do core [%add-context-source %note [%change %plan] %note 'Note' '' 'Private'])
+  =^  moves  core  (run core [%start-change %plan])
+  =/  request  (~(got by changes:(peek-ai core)) %plan)
+  =/  job  (need (peek-work core %change %root %plan))
+  =/  receipts
+    %+  skim  ~(val by receipts.operating:(saved core))
+    |=  r=operation-receipt
+    ?&(=(%dispatch-work action.r) =(`[%change ~zod %root %plan] work.r))
+  =/  receipt  (snag 0 receipts)
+  ;:  weld
+    (expect-eq !>(~) !>((requests moves)))
+    (expect-eq !>([%failed %failed %blocked %egress-denied]) !>([status.request execution.job status.receipt reason.receipt]))
+    (expect-eq !>([1 1 `1 0]) !>([attempt.request attempt.job attempt.receipt invocations.job]))
+  ==
+::
+++  test-busy-provider-clears-retry-metadata
+  ^-  tang
+  =/  core  pending-card-plan
+  =.  core  +:(on-arvo:core (request-wire core %change %plan 1) cancelled)
+  =/  failed  (need (peek-work core %change %root %plan))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%request-change %other %library profile 'Other' %.y])
+  =/  retry  (command-for core [%retry-change %plan])
+  =.  core  (do-command core retry)
+  =/  job  (need (peek-work core %change %root %plan))
+  =/  request  (~(got by changes:(peek-ai core)) %plan)
+  =/  receipt  (~(got by receipts.operating:(saved core)) [epoch.retry operation.retry])
+  ;:  weld
+    (expect-eq !>(%.y) !>(?&(?=(^ deadline.failed) ?=(^ stop-reason.failed) ?=(^ packet.failed))))
+    (expect-eq !>([%queued ~ ~ ~ ~ 0]) !>([execution deadline stop-reason packet packet-digest invocations]:job))
+    (expect-eq !>([1 1 `1]) !>([attempt.request attempt.job attempt.receipt]))
+  ==
+::
 ++  test-retry-change-dispatches-once
   ^-  tang
-  =/  core  +:(on-arvo:pending-card-plan (request-wire %change %plan 1) (finished 503 ~ 'down'))
+  =/  core  +:(on-arvo:pending-card-plan (request-wire pending-card-plan %change %plan 1) (finished 503 ~ 'down'))
   =/  failed  (~(got by changes:(peek-ai core)) %plan)
   =/  queued  (do (do core [%clear-account %codex]) [%retry-change %plan])
   =/  waiting  (need (peek-work queued %change %root %plan))
@@ -6326,12 +6537,12 @@
   =.  core  (finish-card-plan core %c1)
   =/  current  (~(got by changes:(peek-ai core)) %plan)
   =/  job  (need (peek-work core %change %root %plan))
-  =/  wire  (request-wire %change %plan 2)
+  =/  wire  (request-wire core %change %plan 2)
   =.  core  +:(on-arvo:core wire (finished 429 ~ 'slow down'))
   =/  limited  (~(got by changes:(peek-ai core)) %plan)
   ;:  weld
     (expect-eq !>([%failed 'provider-unavailable']) !>([status.failed response.failed]))
-    (expect-eq !>([%queued 2 ~ ~ ~ ~]) !>([execution attempt deadline packet packet-digest stop-reason]:waiting))
+    (expect-eq !>([%queued 1 ~ ~ ~ `%sign-in-required]) !>([execution attempt deadline packet packet-digest stop-reason]:waiting))
     (expect-eq !>([%working 2 '']) !>([status.second attempt.second response.second]))
     (expect-eq !>(~[wire]) !>((turn (requests retry) |=([w=path *] w))))
     (expect-eq !>(~) !>((requests again)))
@@ -6608,12 +6819,12 @@
   =/  key  'return=review&work-kind=question&work-owner=~zod&work-scope=root&work-id=q1'
   =/  cancel  (cat 3 key (work-query -:(show core) 0))
   =/  question  'return=review&owner=~zod&stack=s1&question-id=q1'
-  =/  failed  +:(on-arvo:core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+  =/  failed  +:(on-arvo:core (request-wire core %question %q1 1) (finished 429 ~ 'slow down'))
   =/  page  -:(show failed)
   =/  retry  (cat 3 question (work-query page 0))
   =/  dismiss  (cat 3 question (work-query page 1))
   =/  running  (do failed [%retry-card-question %q1])
-  =/  again  +:(on-arvo:running (request-wire %question %q1 2) (finished 503 ~ 'down'))
+  =/  again  +:(on-arvo:running (request-wire running %question %q1 2) (finished 503 ~ 'down'))
   =/  stopped  (post-form running 'cancel-work' cancel)
   =/  retried  (post-form again 'retry-card-question' retry)
   =/  deleted  (post-form again 'delete-card-question' dismiss)
@@ -6653,21 +6864,21 @@
     (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old reason.receipt.old]))
     (expect-eq !>(~) !>((cancels cards.old)))
     (expect-eq !>(%ok) !>(status.receipt.fresh))
-    (expect-eq !>(~[(request-wire %question %q1 1)]) !>((cancels cards.fresh)))
+    (expect-eq !>(~[(request-wire core %question %q1 1)]) !>((cancels cards.fresh)))
   ==
 ::
 ++  test-change-retry-form
   ^-  tang
-  =/  failed  +:(on-arvo:pending-card-plan (request-wire %change %plan 1) (finished 503 ~ 'down'))
+  =/  failed  +:(on-arvo:pending-card-plan (request-wire pending-card-plan %change %plan 1) (finished 503 ~ 'down'))
   =/  page  -:(send failed owner %'GET' '/apps/seer/inbox' ~ ~)
   =/  fields  (cat 3 'change-id=plan' (work-query page 0))
   =/  fresh  (post-form failed 'retry-change' fields)
   =/  running  (do failed [%retry-change %plan])
-  =/  again  +:(on-arvo:running (request-wire %change %plan 2) (finished 503 ~ 'down'))
+  =/  again  +:(on-arvo:running (request-wire running %change %plan 2) (finished 503 ~ 'down'))
   =/  old  (post-form again 'retry-change' fields)
   ;:  weld
     (expect-eq !>(%ok) !>(status.receipt.fresh))
-    (expect-eq !>(%.y) !>(?=(^ (request-on cards.fresh (request-wire %change %plan 2)))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on cards.fresh (request-wire core.fresh %change %plan 2)))))
     (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old reason.receipt.old]))
     (expect-eq !>(~) !>((requests cards.old)))
     (expect-eq !>(changes:(peek-ai again)) !>(changes:(peek-ai core.old)))
@@ -6749,7 +6960,7 @@
   =/  retry
     |=  mode=assistant-mode
     =/  sent  (do core [%ask-card %q1 ~zod %s1 %c1 mode profile 'Explain' ~ 65.536 32.768])
-    =/  failed  +:(on-arvo:sent (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+    =/  failed  +:(on-arvo:sent (request-wire sent %question %q1 1) (finished 429 ~ 'slow down'))
     =/  changed  (do failed [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
     =/  fields  (cat 3 'return=review&owner=~zod&stack=s1&question-id=q1' (work-query -:(show failed) 0))
     (post-form changed 'retry-card-question' fields)
@@ -7599,7 +7810,7 @@
     =/  leave=card:agent:gall  [%pass /shared-fetch/file/0 %agent [~nec %seer] %leave ~]
     ;:  weld
       (expect-eq !>([%.n %.n !whole !whole]) !>([(live %web) (live %file) (live %card) (live %stack)]))
-      (expect-eq !>(~[(request-wire %context %web 1)]) !>((cancels moves)))
+      (expect-eq !>(~[(request-wire core %context %web 1)]) !>((cancels moves)))
       (expect-eq !>(%.y) !>((lien moves |=(c=card:agent:gall =(c leave)))))
       (expect-eq !>(~) !>(outstanding-keens:(saved after)))
       (expect-eq !>(~) !>((passes repeated)))
@@ -7675,9 +7886,9 @@
   =/  card-deleted  (peek-ai core)
   =^  removed-stack  core  (run core [%delete-stack ~zod %shared])
   =/  stack-deleted  (peek-ai core)
-  =^  late-card  core  (on-arvo:core (request-wire %context %web-card 1) (finished 200 ~ 'Late card bytes'))
-  =^  late-stack  core  (on-arvo:core (request-wire %context %web-stack 1) (finished 200 ~ 'Late stack bytes'))
-  =^  late-wake  core  (on-arvo:core (deadline-wire %context %web-card 1) wake)
+  =^  late-card  core  (on-arvo:core (request-wire core %context %web-card 1) (finished 200 ~ 'Late card bytes'))
+  =^  late-stack  core  (on-arvo:core (request-wire core %context %web-stack 1) (finished 200 ~ 'Late stack bytes'))
+  =^  late-wake  core  (on-arvo:core (deadline-wire core %context %web-card 1) wake)
   =.  core  (take-clay core %clay generation.clay 'Late Clay bytes')
   =/  after  (peek-ai core)
   =/  archived-work  (need (peek-work core %context %root %web-card))
@@ -7706,8 +7917,8 @@
     (expect-eq !>(%.n) !>(active:(~(got by contexts.after) %sibling)))
     (expect-eq !>((~(got by contexts.before) %other)) !>((~(got by contexts.after) %other)))
     (expect-eq !>((~(got by contexts.before) %remote)) !>((~(got by contexts.after) %remote)))
-    (expect-eq !>(~[(request-wire %context %web-card 1)]) !>((cancels removed-card)))
-    (expect-eq !>(~[(request-wire %context %web-stack 1)]) !>((cancels removed-stack)))
+    (expect-eq !>(~[(request-wire core %context %web-card 1)]) !>((cancels removed-card)))
+    (expect-eq !>(~[(request-wire core %context %web-stack 1)]) !>((cancels removed-stack)))
     (expect-eq !>(~) !>((passes late-wake)))
     (expect-eq !>(~) !>((passes late-card)))
     (expect-eq !>(~) !>((passes late-stack)))
@@ -8026,7 +8237,7 @@
   %:  render:index
     ~zod  fixed-now  ~  ~  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
     models.st  ~  ~  ~  ~  [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~
-    operating.st  learning.st  ~  %.n
+    operating.st  learning.st  (page-accounts:oa accounts.st fixed-now)  %.n
   ==
 ::
 ++  test-recreated-card-does-not-inherit-history
@@ -8034,7 +8245,7 @@
   =/  core  (connect navigation %codex)
   =/  profile  (~(got by models:(peek-ai core)) %codex-test)
   =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %edit profile 'Revise the port card' ~ 65.536 32.768])
-  =.  core  +:(on-arvo:core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+  =.  core  +:(on-arvo:core (request-wire core %question %q1 1) (finished 429 ~ 'slow down'))
   =.  core  (do core [%answered-item ~zod %s1 %c1 %good])
   =.  core  (do core [%raise-item ~zod %s1 %c1])
   =/  before  (saved core)

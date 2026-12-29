@@ -1,5 +1,5 @@
 /-  *seer
-/+  seer, ev=seer-evidence, effects=seer-effects, memory=seer-learning, cloze=seer-cloze
+/+  seer, oa=seer-oauth, ev=seer-evidence, effects=seer-effects, memory=seer-learning, cloze=seer-cloze
 ::
 ::  seer renders ordinary links and forms on the ship. htmx swaps
 ::  #seer-app, and scripts handle features such as local file uploads.
@@ -108,7 +108,7 @@
           desks=(list @tas)
           control=agent-state
           learning=learning-state
-          accounts=(map ai-provider account-view)
+          accounts=(map ai-provider page-account:oa)
           loader=?
       ==
   ^-  manx
@@ -170,20 +170,26 @@
     ?.  active.src.row  acc
     ?.  =(card-panels ?=(%stack -.scope.src.row))  acc
     (~(add ja acc) scope.src.row row)
+  =/  model-selectable
+    |=  profile=assistant-model
+    ^-  ?
+    ?:  ?=(%toil provider.profile)  %.y
+    =/  slot  (~(get by accounts) provider.profile)
+    ?~(slot %.n selectable.u.slot)
   =/  available-models=(list [@tas assistant-model])
     ?.  ?|(card-panels inbox-active)  ~
     =/  model-rank
       |=  profile=assistant-model
       ^-  @ud
       ?:  =(%toil provider.profile)  4
-      ?:  ?&(=(%codex provider.profile) =(preferred-codex-model:seer model.profile) (~(has by accounts) %codex))
+      ?:  ?&(=(%codex provider.profile) =(preferred-codex-model:seer model.profile))
         0
       ?-  role.profile
         %smol     1
         %default  2
         %slow     3
       ==
-    %+  sort  ~(tap by models)
+    %+  sort  (skim ~(tap by models) |=([@tas profile=assistant-model] (model-selectable profile)))
     |=  [a=[@tas assistant-model] b=[@tas assistant-model]]
     =/  a-rank=@ud  (model-rank +.a)
     =/  b-rank=@ud  (model-rank +.b)
@@ -551,6 +557,7 @@
       ;span.hidden;
     ;div.work-status(data-key-actions "")
       ;+  ?~  stop-reason.work  ;span.hidden;
+          ?:  =(%queued execution.work)  ;span.hidden;
           ;p.proposal-conflict: {(trip (problem-description:seer u.stop-reason.work))}
       ;+  ?.  =(%unknown effect.work)  ;span.hidden;
           ;p.proposal-conflict: The assistant may have run, but its result is missing. Check Activity before sending another request; it could be charged twice.
@@ -4462,8 +4469,7 @@
               ==
             ==
           %pending
-            %-  thinking-indicator
-            "Waiting for the assistant…"
+            (pending-assistant profile.request)
           %working
             %-  thinking-indicator
             "Preparing changes…"
@@ -5085,7 +5091,8 @@
   ++  login-provider
     |=  [provider=ai-provider label=tape request=(unit login-request)]
     ^-  manx
-    =/  account=(unit account-view)  (~(get by accounts) provider)
+    =/  slot  (~(get by accounts) provider)
+    =/  account=(unit account-view)  ?~(slot ~ `view.u.slot)
     ?~  request  (login-account-card provider label account ~)
     =/  req=login-request  u.request
     ?-  status.req
@@ -6398,7 +6405,7 @@
       ;+
       ?-  status.job
         %pending
-          (thinking-indicator "Waiting for the assistant…")
+          (pending-assistant profile.job)
         %working
           ?:  =(%edit mode.job)
             %-  thinking-indicator
@@ -6462,6 +6469,14 @@
       ==
       ;+  (packet-panel packet.job citations.job)
       ;+  (learning-panel [%stack owner.job stack.job `card.job] prompt.job provider.profile.job)
+    ==
+  ::
+  ++  pending-assistant
+    |=  profile=assistant-model
+    ^-  manx
+    ?:  (model-selectable profile)  (thinking-indicator "Waiting for the assistant…")
+    ;p
+      ;a(href "/apps/seer/settings"): Sign in to resume this request.
     ==
   ::
   ++  thinking-indicator

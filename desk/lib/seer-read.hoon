@@ -409,6 +409,8 @@
   ++  next-actions
     |=  [key=entity-key work=(unit work-record)]
     ^-  (list @t)
+    ?:  ?&(?=(^ work) =(%queued execution.u.work) =(`%sign-in-required stop-reason.u.work))
+      ~['/apps/seer/settings']
     =/  page  ?:(=(%login kind.key) '/apps/seer/settings' '/apps/seer/inbox')
     ?:  ?&(?=(^ work) =(%running execution.u.work))
       ~[page]

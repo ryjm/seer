@@ -558,6 +558,28 @@
   ?:  (lth now retry-at.renewal.account)  %cooldown
   %renew
 ::
+::  Renewable accounts can accept work while generation waits for a new token.
+++  account-admission
+  |=  [slot=(unit provider-account) now=@da]
+  ^-  ?(%usable %waiting %sign-in-required)
+  ?~  slot  %sign-in-required
+  =/  phase  (renewal-state u.slot now)
+  ?-  phase
+    %usable                        %usable
+    ?(%renew %renewing %cooldown)  %waiting
+    ?(%expired %terminal)          %sign-in-required
+  ==
+::
+::  The public account view omits refresh credentials. Decide selectability
+::  here while the distinction between expired and renewable is available.
++$  page-account  [selectable=? view=account-view]
+++  page-accounts
+  |=  [accounts=(map ai-provider provider-account) now=@da]
+  ^-  (map ai-provider page-account)
+  %-  ~(run by accounts)
+  |=  account=provider-account
+  [!=(%sign-in-required (account-admission `account now)) (view-of-account account)]
+::
 ++  view-of-account
   |=  account=provider-account
   ^-  account-view
