@@ -154,7 +154,9 @@
       'The assistant was unavailable. Check its service status and your connection in Settings before starting more work.'
     %provider-unsupported
       'This assistant is not supported. Choose a supported assistant in Settings.'
-    ?(%sign-in-required %account-missing)
+    %sign-in-required
+      'Sign in to the selected assistant in Settings to resume this request.'
+    %account-missing
       'No provider sign-in is saved on this ship for the selected assistant. Open Settings and sign in, paste credentials, or enter an API key.'
     ?(%account-expired %renewal-failed %renewal-terminal)
       'The provider sign-in on this ship can no longer be renewed. Open Settings and sign in again.'
@@ -540,6 +542,14 @@
   ?~  found  ~
   ?.  available.u.found  ~
   (~(get by blobs.store) blob.u.found)
+::
+::  Incarnation survives edits, redirects and deletion, but changes on
+::  recreation even when the new request starts at the same instant.
+++  dispatch-token
+  |=  [control=agent-state key=entity-key attempt=@ud]
+  ^-  @ux
+  =/  version  (~(got by versions.control) key)
+  (shax (jam [epoch.control key incarnation.version attempt]))
 ::
 ::  The job, Behn wake and Toil conversation ID must agree on the deadline.
 ++  request-deadline
@@ -960,7 +970,7 @@
       (~(put by context-index.next-control) scope idx)
     $(rows t.rows)
   ++  claim-work
-    |=  [key=entity-key job=work-record attempt=@ud]
+    |=  [key=entity-key job=work-record]
     ^-  work-record
     =/  inputs=[profile=(unit assistant-model) packet=(unit @ux)]
       ?+  kind.key  [~ ~]
@@ -987,7 +997,6 @@
     =/  running  =(%running execution.job)
     =/  issued  ?&(running ?=(^ profile.inputs) !=(`%toil provider))
     %=  job
-      attempt                attempt
       deadline               ?:(running deadline ~)
       checkpoint             ?:(issued %provider-started ?~(packet %none %context-frozen))
       provider               provider
@@ -995,7 +1004,7 @@
       model-revision         ?~(model-version 0 content-revision.u.model-version)
       packet                 packet.inputs
       packet-digest          ?~(packet ~ `prompt-digest.u.packet)
-      policy-version         1
+      policy-version         2
       prompt-version         ?~(packet 0 prompt-version.u.packet)
       schema-version         seer-schema-version
       max-invocations        1
@@ -1036,27 +1045,28 @@
       control(jobs (~(put by jobs.control) key job))
     =/  next-work  u.work.next
     =/  old  (~(get by jobs.control) key)
-    =/  claimed
-      ?&  =(%running execution.next-work)
-          ?~  work.prev  %.y
-          !=(%running execution.u.work.prev)
-      ==
     =/  job  (fall old *work-record)
-    ::  A retry can wait for an account or finish from memory without dispatch.
-    =/  retry
-      ?&  ?=(?(%question %change) kind.key)
-          ?=([~ %failed *] work.prev)
-          ?=(?(%queued %succeeded) execution.next-work)
+    ::  A dispatch may freeze evidence and fail in the same event.
+    ::  Queueing a retry does not itself advance the domain attempt.
+    =/  fresh
+      ?|  =(%queued execution.next-work)
+          !=(attempt.job attempt.next-work)
+          ?&  =(%running execution.next-work)
+              !=(%running execution.job)
+          ==
+          ?&  =(%succeeded execution.next-work)
+              ?=(?(%queued %failed %cancelled %blocked) execution.job)
+              =(%question kind.key)
+          ==
       ==
-    =?  job  retry  *work-record
     =.  job
       %=  job
+        attempt     attempt.next-work
         execution   execution.next-work
         effect      effect.next-work
         updated-at  now
       ==
-    =?  job  claimed  (claim-work key job attempt.next-work)
-    =?  job  retry  (claim-work key job +(attempt.next-work))
+    =?  job  fresh  (claim-work key job)
     =?  job  ?=(?(%succeeded %failed %cancelled) execution.job)
       %=  job
         retryable    =(%failed execution.job)
