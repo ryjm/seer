@@ -1061,8 +1061,8 @@
           ?:  =(%cancelled execution.job)  `%cancelled
           stop-reason.job
       ==
-    =?  job  ?=([~ %outcome-unknown %timeout] failure.control)
-      job(effect %unknown, stop-reason `%timeout)
+    =?  job  ?=([~ %outcome-unknown *] failure.control)
+      job(effect %unknown, stop-reason `reason.u.failure.control)
     control(jobs (~(put by jobs.control) key job))
   ++  card
     |=  [who=@p stak=@tas id=@tas]

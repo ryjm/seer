@@ -357,7 +357,7 @@
   // serves it against the latest config and head. The page refreshes only
   // if some run was accepted and the latest requesting review view is
   // still in the document. The runs share one kept engine (see engineFor).
-  // deps: run's deps plus refresh().
+  // deps: run's deps plus refresh(view).
   function scheduler(deps) {
     var busy = null;
     var latest = null;
@@ -376,7 +376,7 @@
         latest = null;
         busy = null;
       }
-      if (accepted && view.isConnected) deps.refresh();
+      if (accepted && view.isConnected) deps.refresh(view);
     }
     // The review with nothing left to review polls every few seconds, and
     // each poll asks for a run, which reads the config. A request
@@ -412,13 +412,35 @@
     };
   }
 
+  // A new head or a remasked cloze has no matching textarea for hx-preserve.
+  // Check again at swap time in case typing began during the GET.
+  function reviewRefresh(doc, htmx) {
+    function editing(view) {
+      var field = view.querySelector('textarea[name="question"]');
+      return field && (field.value || doc.activeElement === field);
+    }
+    doc.addEventListener("htmx:beforeSwap", function (event) {
+      var trigger = event.detail.requestConfig.triggeringEvent;
+      if (!trigger || trigger.type !== "seer:predictions") return;
+      var view = trigger.detail;
+      if (!view.isConnected || editing(view)) event.preventDefault();
+    });
+    return function (view) {
+      if (!htmx || editing(view)) return;
+      htmx.ajax("GET", "/apps/seer/review", {
+        event: new CustomEvent("seer:predictions", { detail: view }),
+        target: "#seer-app", select: "#seer-app", swap: "outerHTML",
+      });
+    };
+  }
+
   if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
     serveEngine(self);
     return;
   }
   if (typeof module === "object" && module.exports) {
     module.exports = {
-      sha256Hex: sha256Hex, run: run, scheduler: scheduler,
+      sha256Hex: sha256Hex, run: run, scheduler: scheduler, reviewRefresh: reviewRefresh,
       wasmEngine: wasmEngine, workerEngine: workerEngine, serveEngine: serveEngine,
     };
     return;
@@ -429,12 +451,7 @@
       fetch: window.fetch.bind(window),
       engine: workerEngine(function () { return new Worker(LOADER_URL); }),
       base: location.href,
-      refresh: function () {
-        if (!window.htmx) return;
-        htmx.ajax("GET", "/apps/seer/review", {
-          target: "#seer-app", select: "#seer-app", swap: "outerHTML",
-        });
-      },
+      refresh: reviewRefresh(document, window.htmx),
     });
   }
   var script = document.currentScript;

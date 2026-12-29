@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-const { run, scheduler, serveEngine, sha256Hex, workerEngine } =
+const { reviewRefresh, run, scheduler, serveEngine, sha256Hex, workerEngine } =
   createRequire(import.meta.url)("../desk/lib/web/rwkv-loader.js");
 
 const bytes = (text) => new TextEncoder().encode(text);
@@ -466,6 +466,38 @@ async function heldRun(now = Date.now) {
 }
 
 const postedHeads = (posts) => posts.map((p) => new URLSearchParams(p.body).get("head"));
+
+test("a prediction refresh cannot replace a focused or unsent question", () => {
+  const doc = new EventTarget();
+  const requests = [];
+  const refresh = reviewRefresh(doc, {
+    ajax: (method, url, options) => requests.push(options.event),
+  });
+  const field = { value: "Keep this draft" };
+  const view = {
+    isConnected: true,
+    querySelector: selector => selector === 'textarea[name="question"]' ? field : null,
+  };
+  refresh(view);
+  field.value = "";
+  doc.activeElement = field;
+  refresh(view);
+  assert.equal(requests.length, 0);
+
+  doc.activeElement = null;
+  refresh(view);
+  assert.equal(requests.length, 1);
+  const canSwap = triggeringEvent => doc.dispatchEvent(new CustomEvent("htmx:beforeSwap", {
+    cancelable: true, detail: { requestConfig: { triggeringEvent } },
+  }));
+  assert.equal(canSwap(requests[0]), true);
+  field.value = "Started while the review was loading";
+  assert.equal(canSwap(requests[0]), false);
+  assert.equal(canSwap(new Event("submit")), true);
+  field.value = "";
+  view.isConnected = false;
+  assert.equal(canSwap(requests[0]), false);
+});
 
 test("a run that outlives its review view posts but does not refresh", async () => {
   const held = await heldRun();
