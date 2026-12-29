@@ -268,6 +268,8 @@
 ::
 --
 ::
+::  A save with incomplete pending scopes keeps the full scans until reload.
+=/  scan-provider-history=?  %.n
 =|  seer-state
 =*  state  -
 ^-  agent:gall
@@ -579,6 +581,7 @@
       ~|  'seer-state: unrecognized saved state; nuke %seer only as last resort'
       !!
     =.  state  u.new
+    =.  scan-provider-history  unindexed-provider-work:sc
     ::  Older saves can still have a first show for a tombstoned card.
     =.  pending-show.state
       %-  ~(rep by pending-show.state)
@@ -4838,6 +4841,34 @@
   ?:  =(%outcome-unknown reason)  (fail-action %outcome-unknown reason)
   [~ state]
 ::
+++  pending-keys
+  |=  kind=?(%question %change)
+  ^-  (set entity-key)
+  =/  idx  (~(get by read-indexes.operating.state) [kind ~ ~ ~ `%pending])
+  ?~  idx  ~
+  keys.u.idx
+::
+::  Check each key once on load. A retry writes by the question's own
+::  id, while the tracker uses the map key supplied by the action.
+::
+++  unindexed-provider-work
+  ^-  ?
+  =/  questions  (pending-keys %question)
+  =/  changes  (pending-keys %change)
+  ?|  %+  lien  ~(tap by questions.state)
+      |=  [id=@tas q=card-question]
+      ?|  !=(id id.q)
+          ?&(=(%pending status.q) !(~(has in questions) [%question our.bol %root id]))
+      ==
+      %+  lien  ~(tap by changes.state)
+      |=  [id=@tas c=change-request]
+      ?&(=(%pending status.c) !(~(has in changes) [%change our.bol %root id]))
+  ==
+::
+++  provider-work-pending
+  ^-  ?
+  ?|(scan-provider-history !=(~ (pending-keys %question)) !=(~ (pending-keys %change)))
+::
 ::  +flush: the transport boundary. renew
 ::  expiring accounts that pending work needs, then start whatever the
 ::  concurrency bounds allow. each dispatch is its own recorded command.
@@ -4856,8 +4887,9 @@
 ++  provider-demand
   |=  provider=ai-provider
   ^-  ?
-  ?|  (~(has in catalog-pending.state) provider)
-      %+  lien  ~(tap by questions.state)
+  ?:  (~(has in catalog-pending.state) provider)  %.y
+  ?.  provider-work-pending  %.n
+  ?|  %+  lien  ~(tap by questions.state)
       |=([id=@tas q=card-question] ?&(=(%pending status.q) =(provider provider.profile.q)))
       %+  lien  ~(tap by changes.state)
       |=([id=@tas c=change-request] ?&(=(%pending status.c) =(provider provider.profile.c)))
@@ -4913,6 +4945,7 @@
 ::
 ++  dispatch-provider-work
   ^-  (quip card _state)
+  ?.  provider-work-pending  [~ state]
   =/  providers=(list generation-provider)  ~[%codex %claude %toil]
   =|  moves=(list card)
   |-

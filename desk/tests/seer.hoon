@@ -4072,6 +4072,126 @@
     (expect-eq !>(['ok' 'replacement' 1 1]) !>((replace %codex %oauth account-jwt:tokens)))
   ==
 ::
+::  Dispatching a draft whose saved status outran its index leaves a
+::  working job with a current index. The live core still scans, while
+::  reloading its identical save lets the next event use the index.
+::
+++  provider-scan-fixture
+  |=  n=@ud
+  ^-  (quip card:agent:gall agent:gall)
+  =/  core  (connect (deck-with-cards 'Stack' ~[%c1]) %codex)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  st  (saved (do core [%request-change %plan %library profile 'Rename' %.n]))
+  =.  st
+    |-
+    ?:  =(0 n)  st(changed.operating ~)
+    =/  id  (@tas (cat 3 'old' (scot %ud n)))
+    =/  q  %*(. *card-question id id, owner ~zod, stack %s1, card %c1, status %answered)
+    =.  questions.st  (~(put by questions.st) id q)
+    =/  view  *agent-view
+    =.  questions.data.view  questions.st
+    =/  tracker  (agent-tracker ~zod fixed-now *agent-view view operating.st)
+    $(n (dec n), operating.st (one:tracker [%question ~zod %root id]))
+  =/  draft  (~(got by changes.st) %plan)
+  =.  changes.st  (~(put by changes.st) %plan draft(status %pending))
+  =/  [cards=(list card:agent:gall) core=agent:gall]  (on-load:ag !>([%4 st]))
+  =/  [older=(list card:agent:gall) migrated=agent:gall]  (on-load:ag !>((save-v2 st ~)))
+  ?>  ?&(=(cards older) =(q:on-save:core q:on-save:migrated))
+  ?>  ?=(^ (request-on cards (request-wire core %change %plan 1)))
+  [cards core]
+::
+++  compare-provider-step
+  |=  [core=agent:gall event=(each command wire)]
+  ^-  (quip card:agent:gall agent:gall)
+  =/  [extra=(list card:agent:gall) loaded=agent:gall]  (on-load:ag on-save:core)
+  ?>  ?&(=(-:on-init:ag extra) =(q:on-save:core q:on-save:loaded))
+  =/  step
+    |=  a=agent:gall
+    ?:  ?=(%& -.event)  (on-poke:a %seer-action !>(p.event))
+    (on-arvo:a p.event cancelled)
+  =/  [cards=(list card:agent:gall) live=agent:gall]  (step core)
+  =/  [other=(list card:agent:gall) fresh=agent:gall]  (step loaded)
+  ?>  ?&(=(cards other) =(q:on-save:live q:on-save:fresh))
+  [cards live]
+::
+++  test-provider-flush-transitions
+  ^-  tang
+  =/  core  +:(provider-scan-fixture 0)
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  ask  (command-for core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =^  held  core  (compare-provider-step core [%& ask])
+  =/  draft  (command-for core [%request-change %next %library profile 'Next' %.n])
+  =.  core  +:(compare-provider-step core [%& draft])
+  =.  core  +:(compare-provider-step core [%& (command-for core [%start-change %next])])
+  =/  pending  (saved core)
+  =^  first  core  (compare-provider-step core [%| (request-wire core %change %plan 1)])
+  =/  one  (request-wire core %question %q1 1)
+  =^  second  core  (compare-provider-step core [%| one])
+  =/  two  (request-wire core %change %next 1)
+  =.  core  +:(compare-provider-step core [%| two])
+  =^  retry  core  (compare-provider-step core [%& (command-for core [%retry-card-question %q1])])
+  =/  again  (request-wire core %question %q1 2)
+  =.  core  +:(compare-provider-step core [%| again])
+  =.  core  +:(compare-provider-step core [%& (command-for core [%clear-account %codex])])
+  =^  blocked  core  (compare-provider-step core [%& (command-for core [%retry-change %plan])])
+  =/  waiting  (need (peek-work core %change %root %plan))
+  =^  replay  core  (compare-provider-step core [%& ask])
+  =^  resumed  core
+    (compare-provider-step core [%& (command-for core [%import-account %codex %api-key 'new' '' '' ~ ''])])
+  ;:  weld
+    (expect-eq !>(~) !>(held))
+    (expect-eq !>(%pending) !>(status:(~(got by questions.pending) %q1)))
+    (expect-eq !>(%pending) !>(status:(~(got by changes.pending) %next)))
+    (expect-eq !>(`one) !>((wire-headed first %seer-request)))
+    (expect-eq !>(`two) !>((wire-headed second %seer-request)))
+    (expect-eq !>(`again) !>((wire-headed retry %seer-request)))
+    (expect-eq !>([%queued `%sign-in-required]) !>([execution stop-reason]:waiting))
+    (expect-eq !>([~ ~]) !>([blocked replay]))
+    (expect-eq !>(`(request-wire core %change %plan 2)) !>((wire-headed resumed %seer-request)))
+  ==
+::
+::  One indexed request can hide a missing question until a later event.
+::
+++  test-provider-flush-partial-index
+  ^-  tang
+  =/  core  core:connected-question
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%request-change %plan %library profile 'Rename' %.y])
+  =.  core  (when core (add fixed-now ~s1))
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'More' ~ 65.536 32.768])
+  =/  st  (saved core)
+  =.  operating.st  (agent-reindex [%question ~zod %root %q2] ~ fixed-now operating.st)
+  =^  idle  core  (on-load:core !>([%4 st]))
+  ?>  ?&(=(-:on-init:ag idle) =([%4 st] q:on-save:core))
+  =^  first  core  (on-arvo:core (request-wire core %question %q1 1) cancelled)
+  =/  plan  (request-wire core %change %plan 1)
+  =^  second  core  (on-arvo:core plan cancelled)
+  ;:  weld
+    (expect-eq !>(`plan) !>((wire-headed first %seer-request)))
+    (expect-eq !>(`(request-wire core %question %q2 1)) !>((wire-headed second %seer-request)))
+    (expect-eq !>(%working) !>(status:(~(got by questions:(peek-ai core)) %q2)))
+  ==
+::
+++  test-provider-flush-settled-history
+  ^-  tang
+  =/  core  +:(provider-scan-fixture 1.000)
+  =.  core  +:(compare-provider-step core [%| (request-wire core %change %plan 1)])
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =/  ask  (make-command fixed-now 'ask' [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =^  cards  core  (compare-provider-step core [%& ask])
+  =/  wire  (request-wire core %question %q1 1)
+  =/  working  q:on-save:core
+  =^  replay  core  (compare-provider-step core [%& ask])
+  ?>  =(working q:on-save:core)
+  =.  core  +:(compare-provider-step core [%| wire])
+  =/  settled  q:on-save:core
+  =^  quiet  core  (compare-provider-step core [%& ask])
+  ;:  weld
+    (expect-eq !>(`wire) !>((wire-headed cards %seer-request)))
+    (expect-eq !>([~ ~]) !>([replay quiet]))
+    (expect-eq !>(%.y) !>(=(settled q:on-save:core)))
+  ==
+::
 ::  A signed-in provider starts queued work as the ship's own request.
 ::
 ++  test-imported-account-dispatches-pending-question
