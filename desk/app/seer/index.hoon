@@ -4595,7 +4595,7 @@
       ?~  ref  0
       =/  packet  (~(get by packets.evidence) u.ref)
       ?~  packet  0
-      (lent entries.u.packet)
+      (lent (skim entries.u.packet included:ev))
     ;span: {(scow %ud count)} {?:(=(count 1) "source" "sources")}
   ::
   ++  proposal-row
@@ -4607,6 +4607,7 @@
     =/  conflict=?
       ?|(!=(%ok status.preview) !(projection-complete projection))
     =/  proposal-tape=tape  (trip proposal-id)
+    =/  artifact-tape=tape  ?~(artifact.draft "" (scow %ux u.artifact.draft))
     =/  destination=tape
       =/  parent  (~(get by stacks) stack.draft)
       ?~  parent  (trip stack.draft)
@@ -4650,6 +4651,7 @@
             =hx-post  "/apps/seer/actions/reject-proposal"
             ;input(type "hidden", name "capture", value (trip capture-id));
             ;input(type "hidden", name "proposal", value proposal-tape);
+            ;input(type "hidden", name "proposal-artifact", value artifact-tape);
             ;details.technical
               ;summary: Reason (optional)
               ;input(name "reason", aria-label "Reason for rejection", maxlength "1024");
@@ -6081,6 +6083,9 @@
           ?~  entries.u.entry
             ;p.muted: {remote-value} shares nothing right now.
           ;ul.clay-browse
+            ;*  ?.  (gth rev.u.entry 500)  ~
+                :_  ~
+                ;li.clay-results-meta: showing 500 of {(scow %ud rev.u.entry)} shared files
             ;*  %+  turn  entries.u.entry
                 |=  [pax=path label=@t mark=@tas size=@ud]
                 ^-  manx
@@ -6314,7 +6319,7 @@
     =/  packet=(unit context-packet)
       ?~  packet.job  ~
       (~(get by packets.evidence) u.packet.job)
-    =/  context-count=@ud  ?~(packet 0 (lent entries.u.packet))
+    =/  context-count=@ud  ?~(packet 0 (lent (skim entries.u.packet included:ev)))
     =/  context-meta=tape
       ?:  =(context-count 0)  ""
       ?:  =(context-count 1)

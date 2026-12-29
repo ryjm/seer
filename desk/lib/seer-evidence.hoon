@@ -558,7 +558,10 @@
   ?:  ?&(=(%toil provider.profile.request) (lien selections.request |=(s=evidence-selection include.s)))
     [packet(request request(selections ~), blocked `%toil-sources) store]
   =?  request  =(%toil provider.profile.request)  request(selections ~)
-  ?:  (gth (lent (scag 65 selections.request)) 64)
+  ::  allow an entry per active source, but only 64 requested excerpts.
+  ?:  ?|  (gth (lent (scag 513 selections.request)) 512)
+          (gth (lent (skim selections.request |=(s=evidence-selection include.s))) 64)
+      ==
     [packet(request request(selections ~), blocked `%selection-limit) store]
   =/  selections
     %+  sort  ~(tap in (sy selections.request))

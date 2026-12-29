@@ -2585,6 +2585,31 @@
     (expect-eq !>(~) !>((passes later)))
   ==
 ::
+++  test-remote-manifest-shows-truncation
+  ^-  tang
+  =/  entries=(list manifest-entry)
+    %+  turn  (gulf 1 501)
+    |=  n=@ud
+    [[%notes (scot %ud n) %txt ~] (scot %ud n) %txt 10]
+  =/  core  (do navigation [%fetch-remote-manifest ~nec])
+  =/  take
+    |=  rows=(list manifest-entry)
+    +:(on-agent:core /shared-manifest/~nec [%fact %noun !>([%0 rows])])
+  =/  full  (take (scag 500 entries))
+  =/  clipped  (take entries)
+  =/  taken  (~(got by remote-manifests:(saved clipped)) ~nec)
+  =/  page
+    |=  agent=agent:gall
+    =/  res  -:(send agent owner %'GET' '/apps/seer/stack/~zod/s1?remote=~nec' ~ ~)
+    (trip q:(need data.res))
+  ;:  weld
+    (expect-eq !>(1) !>(rev:(~(got by remote-manifests:(saved full)) ~nec)))
+    (expect-eq !>(~) !>((find "showing 500 of" (page full))))
+    (expect-eq !>(501) !>(rev.taken))
+    (expect-eq !>((scag 500 entries)) !>(entries.taken))
+    (expect-eq !>(%.y) !>(?=(^ (find "showing 500 of 501 shared files" (page clipped)))))
+  ==
+::
 ++  test-atomic-change-validation
   ^-  tang
   =/  core  ag
@@ -3262,10 +3287,13 @@
 ++  test-stack-budget-refuses-oversize
   ^-  tang
   =/  core  (bulk-follow 1.025)
-  =/  cmd  (command-for core [%delete-stack ~nec %bulk])
+  =/  cmd  (command-for core [%copy-stack ~nec %bulk %.n])
   =/  ran  (on-poke:core %seer-action !>(cmd))
   =/  after  +.ran
   =/  receipt  (peek-receipt after cmd)
+  =/  leave  (command-for after [%delete-stack ~nec %bulk])
+  =/  [moves=(list card:agent:gall) gone=agent:gall]  (on-poke:after %seer-action !>(leave))
+  =/  result  (~(got by receipts.operating:(saved gone)) [epoch.leave operation.leave])
   ;:  weld
     (expect-eq !>('budget-exhausted') !>((json-text receipt 'status')))
     (expect-eq !>('affected-limit') !>((json-text receipt 'reason')))
@@ -3273,6 +3301,11 @@
     (expect-eq !>(~) !>((passes -.ran)))
     (expect-eq !>(%.y) !>(=(stack-subs:(saved core) stack-subs:(saved after))))
     (expect-eq !>(%.y) !>(=(versions.operating:(saved core) versions.operating:(saved after))))
+    (expect-eq !>(~) !>((peek-stack after %bulk)))
+    (expect-eq !>(%ok) !>(status.result))
+    (expect-eq !>(~[[%pass /import/~nec/bulk %agent [~nec %seer] %leave ~]]) !>((passes moves)))
+    (expect-eq !>(~) !>(stack-subs:(saved gone)))
+    (expect-eq !>(%.n) !>(present:(need (peek-version gone %card ~nec %bulk %c1))))
   ==
 ::
 ++  test-reset-epoch
@@ -4110,6 +4143,36 @@
     (expect-eq !>(%.y) !>((unavailable res.missing)))
     (expect-eq !>(captures:(saved core)) !>(captures:(saved core.outside)))
     (expect-eq !>(%.y) !>((unavailable res.outside)))
+  ==
+::
+++  test-question-exclusions-across-scopes
+  ^-  tang
+  =/  core  (connect navigation %codex)
+  =.  core
+    =/  remaining=@ud  64
+    |-
+    ?:  =(0 remaining)  core
+    =/  id=@tas  (cat 3 'note-' (scot %ud remaining))
+    =.  core  (do core [%add-context-source id [%stack ~zod %s1 ~] %note 'Note' '' 'Text'])
+    $(remaining (dec remaining))
+  =.  core  (do core [%add-context-source %direct [%stack ~zod %s1 `%c1] %note 'Card' '' 'Evidence'])
+  =.  core  (do core [%set-context-egress %direct (silt ~[%codex])])
+  =/  ai  (peek-ai core)
+  =/  profile  (~(got by models.ai) %codex-test)
+  =/  empty  (run core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  fields  'owner=~zod&stack=s1&item=c1&question=Explain&mode=ask&model=codex-test&max-bytes=65536&excerpt-bytes=32768&context-direct=1'
+  =/  sent  (post-form core 'ask-card' (cat 3 fields (version-query core %card ~zod %s1 %c1)))
+  =/  question  (snag 0 ~(val by questions:(peek-ai core.sent)))
+  =/  packet  (~(got by packets.evidence:(peek-ai core.sent)) (need packet.question))
+  =/  all=(list evidence-selection)
+    (turn ~(tap in ~(key by contexts.ai)) |=(id=@tas [id 0 ~ %.y %.y]))
+  =/  over  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' all 65.536 32.768])
+  ;:  weld
+    (expect-eq !>(1) !>((lent (requests -.empty))))
+    (expect-eq !>(1) !>((lent (requests cards.sent))))
+    (expect-eq !>(64) !>((lent (skim entries.packet |=(e=packet-entry =(`%excluded reason.e))))))
+    (expect-eq !>(%.y) !>(?=(^ (find "Test · 1 source" (trip q:(need data.res.sent))))))
+    (expect-eq !>(%selection-limit) !>(response:(~(got by questions:(peek-ai over)) %q2)))
   ==
 ::
 ::  Deliver the same edit after a grade and after changing the title
@@ -6398,6 +6461,40 @@
     (expect-eq !>((peek-stack core %s1)) !>((peek-stack core.refused %s1)))
     (expect-eq !>(captures.before) !>(captures.after))
     (expect-eq !>(artifacts.learning.before) !>(artifacts.learning.after))
+  ==
+::
+++  test-reject-refuses-reused-proposal-id
+  ^-  tang
+  =/  [core=agent:gall digest=@ux]  staged-proposal
+  =/  page  -:(send core owner %'GET' '/apps/seer/inbox' ~ ~)
+  =/  shown  (snag 0 (form-values page "proposal-artifact"))
+  =/  session  (~(got by captures:(peek-ai core)) %cap)
+  =/  first  (~(got by proposals.session) %p1)
+  =/  stage
+    |=  [agent=agent:gall id=@tas card=@tas front=@t]
+    =/  fences=(list entity-precondition)
+      ~[[[%stack ~zod %root %s1] (peek-version agent %stack ~zod %root %s1) %.n %.n] [[%card ~zod %s1 card] ~ %.y %.y]]
+    (do agent [%stage-card %cap id %s1 card 'Another' front 'back' 'Reason' 'Source' 'Owner' 'Goal' 'Claim' 'New' 'Caveat' packet.session citations.first fences])
+  =.  core  (stage core %p2 %c2 'Sibling')
+  =.  core  (do core [%approve-proposal %cap %p1 digest])
+  =.  core  (stage core %p1 %c3 'Replacement')
+  =/  before  (peek-ai core)
+  =/  current  (~(got by captures.before) %cap)
+  =/  draft  (~(got by proposals.current) %p1)
+  =/  fields  'capture=cap&proposal=p1&proposal-artifact='
+  =/  stale  (post-form core 'reject-proposal' (cat 3 fields shown))
+  =/  after  (peek-ai core.stale)
+  =/  body  (crip "{(trip fields)}{(scow %ux (need artifact.draft))}&idempotency-epoch={(trip (peek-epoch core))}&operation-id=retry")
+  =/  fresh  (exchange core.stale owner %'POST' '/apps/seer/actions/reject-proposal' ~ `(as-octs:mimes:html body))
+  =/  left  (~(got by captures:(peek-ai core.fresh)) %cap)
+  ;:  weld
+    (expect-eq !>((scot %ux (need artifact.first))) !>(shown))
+    (expect-eq !>(%c3) !>(card.draft))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.stale reason.receipt.stale]))
+    (expect-eq !>(captures.before) !>(captures.after))
+    (expect-eq !>(artifacts.learning.before) !>(artifacts.learning.after))
+    (expect-eq !>(1) !>(rejected.left))
+    (expect-eq !>(~[%p2]) !>(~(tap in ~(key by proposals.left))))
   ==
 ::
 ++  test-discard-refuses-later-proposals
