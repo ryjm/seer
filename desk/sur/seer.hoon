@@ -843,8 +843,8 @@
 ::  rwkv scheduling: the browser computes retrievability from the revlog
 ::  and pokes it back. predictions are fresh only while .head is the
 ::  newest revlog id, .artifact is the configured artifact-hash, and
-::  .computed-at, the ship's time at receipt, is less than +rwkv-max-age
-::  ago; otherwise the sm-2 queue applies.
+::  .computed-at (the query time, or receipt time if omitted) is less
+::  than +rwkv-max-age ago. otherwise the sm-2 queue applies.
 ::
 +$  rwkv-config
   $:  enabled=?
