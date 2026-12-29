@@ -6,7 +6,7 @@ use rwkv_engine::Engine;
 
 #[test]
 fn nonfinite_raw_weights_are_rejected() {
-    let mut data = fixtures::weights();
+    let mut data = fixtures::weights_bytes().to_vec();
     // The last tensor in the pinned file is the f32 output bias.
     let last = data.len() - 4;
     for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -17,7 +17,7 @@ fn nonfinite_raw_weights_are_rejected() {
 
 #[test]
 fn nonfinite_decoded_weights_are_rejected() {
-    let mut data = fixtures::weights();
+    let mut data = fixtures::weights_bytes().to_vec();
     let name = b"p_linear.weight";
     let start = data.windows(name.len()).position(|w| w == name).unwrap();
     let scales = start + name.len() + 2 + 2 * 4; // encoding, rank, dimensions
