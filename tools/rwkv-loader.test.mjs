@@ -379,6 +379,7 @@ test("a run the ship refuses refreshes nothing", async () => {
     const [, warnings] = await quiet(() => page.request({ isConnected: true }));
     assert.deepEqual(page.did, { loads: 1, posts: 1, refreshes: 0 }, String(status));
     assert.match(warnings[0], new RegExp(`poke ${status}`));
+    assert.ok(!page.requests.some(({ url }) => url.startsWith("/apps/seer/operation-result")));
   }
 });
 
@@ -402,6 +403,53 @@ test("only a matching HTTP 200 prediction receipt refreshes the review", async (
   const page = await scheduled({ response: Response.json(receipt) });
   await page.request({ isConnected: true });
   assert.equal(page.did.refreshes, 1);
+});
+
+test("a lost prediction reply reconciles the submitted operation before refreshing", async () => {
+  for (const [scenario, expected] of [
+    ["lost", 1], ["aborted body", 1], ["timeout", 1], ["refused", 0], ["other operation", 0],
+    ["other epoch", 0], ["other action", 0], ["lookup failed", 0], ["draft", 0], ["detached", 0],
+  ]) {
+    const stub = stubFetch(await files(await sha256Hex(await manifestBytes())));
+    const view = { isConnected: true, querySelector: () => scenario === "draft" ? { value: "Question" } : null };
+    let refreshes = 0;
+    const lookups = [];
+    const request = scheduler({
+      engine: stubEngine, base: import.meta.url, fetchTimeoutMs: 50,
+      refresh: reviewRefresh(new EventTarget(), { ajax() { refreshes++; } }),
+      async fetch(url, init) {
+        if (init.method === "POST") {
+          await stub.fetch(url, init);
+          if (scenario === "timeout") return new Promise(() => {});
+          if (scenario === "aborted body") {
+            return { status: 200, async json() { throw new DOMException("lost", "AbortError"); } };
+          }
+          throw new TypeError("connection lost");
+        }
+        if (!url.startsWith("/apps/seer/operation-result?")) return stub.fetch(url, init);
+        lookups.push({ url, init });
+        if (scenario === "lookup failed") throw new TypeError("offline");
+        if (scenario === "detached") view.isConnected = false;
+        return Response.json({
+          status: scenario === "refused" ? "conflict" : "ok",
+          action: scenario === "other action" ? "answer" : "rwkv-predictions",
+          operation_id: scenario === "other operation" ? "other" : "rwkv-3-1000",
+          idempotency_epoch: scenario === "other epoch" ? "~2026.9.1" : "~2026.9.2",
+        });
+      },
+    });
+    await quiet(() => request(view));
+    assert.equal(stub.posts.length, 1, scenario);
+    assert.equal(lookups.length, 1, scenario);
+    const [{ url, init }] = lookups;
+    const fields = new URLSearchParams(stub.posts[0].body);
+    const query = new URLSearchParams(url.split("?")[1]);
+    for (const key of ["operation-id", "idempotency-epoch"]) assert.equal(query.get(key), fields.get(key));
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+    assert.equal(refreshes, expected, scenario);
+  }
 });
 
 test("fresh predictions load nothing, post nothing and refresh nothing", async () => {

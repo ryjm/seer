@@ -83,11 +83,51 @@ test("form operation ids are independent across renders and stable across retrie
   assert.equal(first.value, id);
 });
 
+test("the session counts only confirmed grades, once per submitted operation", () => {
+  const script = index.join("\n").split(";script:'''").slice(1)
+    .map((part) => part.split("'''")[0]).find((part) => part.includes("data-complete-line"));
+  const listeners = {};
+  const line = { textContent: "" };
+  const nodes = {
+    "[data-review]": { getAttribute: () => "0" },
+    "[data-fresh]": {}, "[data-complete]": {}, "[data-complete-line]": line,
+  };
+  const document = {
+    documentElement: { classList: { add() {} } },
+    addEventListener(name, fn) { listeners[name] = fn; },
+    querySelector: (selector) => nodes[selector],
+    querySelectorAll: () => [],
+  };
+  runInNewContext(script, { document, window: { matchMedia: () => ({}) }, requestAnimationFrame() {} });
+  const grade = (id, status, accepted = false) => {
+    const detail = {
+      pathInfo: { requestPath: ANSWER },
+      requestConfig: { parameters: { "operation-id": id } },
+      xhr: { status, getResponseHeader: (name) => name === "seer-grade" && accepted ? "accepted" : null },
+    };
+    const event = { target: { hasAttribute: (name) => name === "data-grade" }, detail };
+    listeners["htmx:beforeRequest"](event);
+    if (status) listeners["htmx:beforeSwap"](event);
+    if (status === 409) assert.equal(detail.shouldSwap, true);
+    // Even after a lost reply another render can show an empty queue.
+    listeners["htmx:afterSwap"](event);
+    return line.textContent;
+  };
+  assert.equal(grade("lost", 0), "");
+  assert.equal(grade("refused", 200), "");
+  assert.equal(grade("failed", 500), "");
+  assert.equal(grade("lost", 200, true), "1 card reviewed.");
+  assert.equal(grade("lost", 200, true), "1 card reviewed.");
+  assert.equal(grade("stale", 409), "1 card reviewed.");
+  assert.equal(grade("next", 200, true), "2 cards reviewed.");
+});
+
 function review(revision) {
   const form = (grade) => `
     <form class="grade" method="post" action="${ANSWER}" hx-post="${ANSWER}"
       hx-target="#seer-app" hx-select="#seer-app" hx-swap="outerHTML show:top"
       hx-disabled-elt=".grade-row button" data-grade="${grade}">
+      <input type="hidden" name="operation-id" value="study">
       <input type="hidden" name="head-revision" value="${revision}">
       <input type="hidden" name="answer" value="${grade}">
       <button type="submit" class="grade-btn grade-${grade}">${grade}</button>
@@ -100,7 +140,7 @@ function review(revision) {
          <div class="review-done" hx-target="#seer-app" hx-select="#seer-app"
            hx-push-url="true" hx-swap="outerHTML show:top" hx-indicator="#request-status">
            <div data-fresh><a href="${LIBRARY}">Open library</a></div>
-           <div data-complete hidden><a href="${LIBRARY}">Open library</a></div>
+           <div data-complete hidden><p data-complete-line></p><a href="${LIBRARY}">Open library</a></div>
          </div>
        </section>
        <dialog data-key-help><form method="dialog"><button>Close</button></form></dialog>`
@@ -303,6 +343,7 @@ async function ship(t, revision = null) {
         const fields = new URLSearchParams(body);
         state.posts.push([fields.get("head-revision"), fields.get("answer")]);
         [status, state.revision] = state.answers.shift();
+        if (status === 200) headers["seer-grade"] = "accepted";
         headers["hx-push-url"] = REVIEW;
       }
       res.writeHead(status, headers);
@@ -847,6 +888,7 @@ test("a revision that comes back after a refused answer is closed", needsChromiu
   server.answers.push([200, null]);
   await browser.swap(() => browser.press("4"));
   assert.equal(await browser.grades(), 3);
+  assert.equal(await browser.run('document.querySelector("[data-complete-line]").textContent'), "1 card reviewed.");
   assert.deepEqual(server.posts, [["0v1", "again"], ["0v2", "hard"], ["0v1", "easy"]]);
 });
 

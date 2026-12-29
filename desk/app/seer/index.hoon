@@ -1206,7 +1206,7 @@
                 (function () {
                   "use strict";
                   document.documentElement.classList.add("kb");
-                  var done = 0;
+                  var graded = new Set();
                   var progress = 0;
                   var open = {};
                   var prefix = "";
@@ -1769,6 +1769,7 @@
                     if (r) {
                       var left =
                         parseInt(r.getAttribute("data-remaining") || "0", 10);
+                      var done = graded.size;
                       var total = done + left;
                       var bar = q("[data-progress]");
                       var fill = q("[data-progress-fill]");
@@ -1791,7 +1792,7 @@
                         }
                       }
                     } else {
-                      done = 0;
+                      graded.clear();
                       progress = 0;
                     }
                     forgetReveals();
@@ -1888,25 +1889,18 @@
                   });
                   document.addEventListener("htmx:beforeRequest", function (e) {
                     lastTargetKey = targetKey(activeTarget()) || lastTargetKey;
-                    if (e.target.hasAttribute("data-grade")) {
-                      done += 1;
-                    }
                   });
-                  document.addEventListener("htmx:responseError", function (e) {
-                    if (e.target.hasAttribute("data-grade") && done > 0) {
-                      done -= 1;
-                    }
-                  });
-                  // A refused conditional answer is a 409 that still
-                  // renders the review page: show it, and uncount it.
                   document.addEventListener("htmx:beforeSwap", function (e) {
                     var d = e.detail;
-                    if (d && d.xhr && d.xhr.status === 409 && d.pathInfo
-                      && d.pathInfo.requestPath
-                        === "/apps/seer/actions/conditional-answer") {
+                    if (!d.pathInfo || d.pathInfo.requestPath
+                      !== "/apps/seer/actions/conditional-answer") { return; }
+                    if (d.xhr.status === 409) {
                       d.shouldSwap = true;
                       d.isError = false;
-                      if (done > 0) { done -= 1; }
+                    } else if (d.xhr.status === 200
+                      && d.xhr.getResponseHeader("seer-grade") === "accepted") {
+                      var id = d.requestConfig.parameters["operation-id"];
+                      if (id) { graded.add(id); }
                     }
                   });
                   document.addEventListener("htmx:afterSwap", function (e) {

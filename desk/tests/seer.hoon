@@ -4247,6 +4247,20 @@
     (expect-eq !>(%.n) !>(=(~ artifacts.learning:(peek-ai core))))
   ==
 ::
+++  test-activity-counts-a-provider-reply-once
+  ^-  tang
+  =/  core  core:connected-question
+  =/  route  (request-wire %question %q1 1)
+  =.  core  +:(on-arvo:core route (finished 200 ~ (codex-answer 'Café' 10 5)))
+  =.  core  +:(on-arvo:core route (finished 200 ~ (codex-answer 'Late reply' 1 1)))
+  =/  page  -:(get-blob core owner '/apps/seer/activity')
+  =/  html  (trip q:(need data.page))
+  ;:  weld
+    (expect-eq !>(%.y) !>(?=(^ (find "Calls: 1 of 1" html))))
+    (expect-eq !>(%.y) !>(?=(^ (find "Output: 5 of 65.536 bytes" html))))
+    (expect-eq !>(%.y) !>(?=(^ (find "Reported usage: 15" html))))
+  ==
+::
 ++  test-codex-astra-selection-and-dispatch
   ^-  tang
   =/  core  rwkv-deck
@@ -8921,6 +8935,9 @@
   ^-  tang
   =/  [page=simple-payload:http core=agent:gall]  (show navigation)
   =/  shown  (snag 0 (form-values page "head-revision"))
+  =/  st  (saved core)
+  =/  full  (load-state st(receipt-count.operating 4.096))
+  =/  blocked  (answer-form full 'blocked' (card-in %c1) 'good' `shown)
   =/  once  (answer-form core 'once' (card-in %c1) 'good' `shown)
   =/  receipt  (answer-receipt core.once 'once' (card-in %c1) %good `shown)
   =/  replayed  (answer-form core.once 'once' (card-in %c1) 'good' `shown)
@@ -8933,6 +8950,11 @@
     (expect-eq !>(`(list review)`~) !>((peek-queue core.once)))
     (expect-eq !>(`json`~) !>((json-field (stacks-json core.once) 'head-revision')))
     (expect-eq !>(200) !>((status res.replayed)))
+    (expect-eq !>(200) !>((status res.blocked)))
+    (expect-eq !>(~) !>((get-header:http 'seer-grade' headers.response-header.res.blocked)))
+    (expect-eq !>(`'accepted') !>((get-header:http 'seer-grade' headers.response-header.res.once)))
+    (expect-eq !>(`'accepted') !>((get-header:http 'seer-grade' headers.response-header.res.replayed)))
+    (expect-eq !>(~) !>((get-header:http 'seer-grade' headers.response-header.res.stale)))
     (expect-eq !>(receipt) !>((answer-receipt core.replayed 'once' (card-in %c1) %good `shown)))
     (expect-eq !>(review-log:(saved core.once)) !>(review-log:(saved core.replayed)))
     (expect-eq !>(409) !>((status res.stale)))

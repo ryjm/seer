@@ -1849,11 +1849,11 @@
     `(operation-outcome receipt)
   =/  reviews  all-reviews
   =/  payload  (render-action-page page notice reviews)
-  ::  a refused conditional answer is a 409; its receipt says why
-  ::
-  =?  status-code.response-header.payload
-      ?&(?=(%answered-item -.act) ?=(^ form-fence) =(%conflict status.receipt))
-    409
+  ::  Some refusals render a 200 page. Confirm only a recorded grade.
+  =/  grade  ?&(?=(%answered-item -.act) ?=(^ form-fence))
+  =?  headers.response-header.payload  ?&(grade =(%ok status.receipt))
+    [['seer-grade' 'accepted'] headers.response-header.payload]
+  =?  status-code.response-header.payload  ?&(grade =(%conflict status.receipt))  409
   :_  (stamp-shown page reviews)
   %+  weld  cards.u.ran
   (give-simple-payload:app eyre-id payload)
