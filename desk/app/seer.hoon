@@ -2004,7 +2004,7 @@
     ?.  (~(has by stacks.state) i.t.feed)  names
     (~(put in names) i.t.feed)
   %:  render:index
-    our.bol
+    our.bol  now.bol
     watched
     stacks.state
     stack-subs.state
@@ -3054,7 +3054,7 @@
   ^-  plan-preview
   =/  request  (~(get by changes.state) id)
   ?~  request  [%invalid %not-found 0x0 stacks.state ~ ~]
-  (validate-plan:effects our.bol now.bol stacks.state versions.operating.state operations.u.request preconditions.u.request)
+  (validate-change:effects our.bol now.bol stacks.state versions.operating.state operations.u.request preconditions.u.request id contexts.state)
 ::
 ++  commit-preview
   |=  preview=plan-preview
@@ -3361,10 +3361,14 @@
       %rwkv-predictions
     ?.  (levy ~(val by r.act) in-unit-interval)
       (fail-action %invalid %invalid-predictions)
-    ?.  =(`head.act (live-head live-revlog))
+    =/  live  live-revlog
+    ?.  =(`head.act (live-head live))
       (fail-action %conflict %stale-predictions)
     ?.  =(`artifact.act artifact-hash.rwkv.state)
       (fail-action %conflict %stale-artifact)
+    =/  keys  (silt (turn live |=([id=@ud ev=review-event] key.ev)))
+    ?.  =(keys ~(key by r.act))
+      (fail-action %conflict %replay-mismatch)
     =.  predictions.state  `[head.act artifact.act now.bol r.act]
     =.  ..emit  (emit (prediction-wait now.bol))
     =<  abet  update-review
@@ -3959,7 +3963,7 @@
         ==
       (fail-action %invalid %invalid-change-summary)
     =/  preview
-      (validate-plan:effects our.bol now.bol stacks.state versions.operating.state operations.act preconditions.act)
+      (validate-change:effects our.bol now.bol stacks.state versions.operating.state operations.act preconditions.act id.act contexts.state)
     ?.  =(%ok status.preview)  (fail-action status.preview reason.preview)
     =/  request=change-request
       %*  .  *change-request
@@ -3994,7 +3998,7 @@
     ?~  observed  (fail-action %conflict %unobserved-plan-target)
     =/  preview=(unit plan-preview)
       ?:  =(%desk target.request)  ~
-      `(validate-plan:effects our.bol now.bol stacks.state versions.operating.state operations.act u.observed)
+      `(validate-change:effects our.bol now.bol stacks.state versions.operating.state operations.act u.observed id.act contexts.state)
     ?:  ?&(?=(^ preview) !=(%ok status.u.preview))
       (fail-action status.u.preview reason.u.preview)
     =.  preconditions.request  u.observed

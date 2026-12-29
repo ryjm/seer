@@ -477,7 +477,7 @@
 ++  test-on-load-upgrades-v2-state
   ^-  tang
   =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
-  =.  core  (do core (predict (head-of core) ~[[%c2 .~0.1]]))
+  =.  core  (do core (predict (head-of core) ~[[%c1 .~0.1]]))
   =/  cur  (saved +:(show core))
   ::  distinct values in the @ud fields, so a swap between them shows
   =.  cur  cur(catalog-serial 11, context-count 12, shared-manifest-rev 13)
@@ -491,7 +491,7 @@
     !>((waits -.restored))
     (expect-eq !>(%.y) !>(?=(^ review-log.cur)))
     (expect-eq !>(%.y) !>(?=(^ receipts.operating.cur)))
-    (expect-eq !>(`fixed-now) !>((~(get by pending-show.after) (card-in %c2))))
+    (expect-eq !>(`fixed-now) !>((~(get by pending-show.after) (card-in %c1))))
     (expect-eq !>(cur(rwkv-blobs ~)) !>(after))
   ==
 ::
@@ -1146,6 +1146,17 @@
   ^-  agent:gall
   =/  core  (deck-with-cards 'Stack one' ~[%c1 %c2 %c3 %c4 %c5])
   (do core [%answered-item ~zod %s1 %c1 %good])
+::  give due cards a live replay without changing the sm-2 queue
+::
+++  rwkv-answered
+  |=  [core=agent:gall names=(list @tas)]
+  ^-  agent:gall
+  |-
+  ?~  names  core
+  =.  core  (do core [%answered-item ~zod %s1 i.names %good])
+  =.  core  (do core [%raise-item ~zod %s1 i.names])
+  $(names t.names)
+::
 ::  +pinned-artifact: the artifact-hash +rwkv-on pins and +predict cites
 ::
 ++  pinned-artifact  0xabcd
@@ -1179,7 +1190,7 @@
   =/  sm2  (peek-queue core)
   =/  cfg  (rwkv-on 200)
   =.  core  (do core [%set-rwkv-config cfg(enabled %.n)])
-  =.  core  (do core (predict (head-of core) ~[[%c2 .~0.1] [%c3 .~0.2]]))
+  =.  core  (do core (predict (head-of core) ~[[%c1 .~0.1]]))
   ;:  weld
     (expect-eq !>(4) !>((lent sm2)))
     (expect-eq !>(sm2) !>((peek-queue core)))
@@ -1187,7 +1198,7 @@
 ::
 ++  test-rwkv-fresh-orders-by-retrievability
   ^-  tang
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c2 %c3 %c4])
   =.  core  (do core [%set-rwkv-config (rwkv-on 2)])
   =.  core
     (do core (predict (head-of core) ~[[%c1 .~0.5] [%c2 .~0.9] [%c3 .~0.2] [%c4 .~0.7]]))
@@ -1212,7 +1223,7 @@
 ::
 ++  test-rwkv-equal-scores-keep-card-order
   ^-  tang
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c2 %c3 %c4 %c5])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =/  tied=(list @tas)
     %+  murn  ~(val by items:(need (peek-stack core %s1)))
@@ -1236,7 +1247,7 @@
 ::
 ++  test-rwkv-floor-counts-fallback-first
   ^-  tang
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c2 %c3])
   =/  sm2  (peek-queue core)
   =/  cfg  (rwkv-on 200)
   =.  core  (do core [%set-rwkv-config cfg(min-daily 3)])
@@ -1249,6 +1260,34 @@
     (expect-eq !>(2) !>((lent unpredicted)))
     (expect-eq !>((weld unpredicted ~[(card-in %c1)])) !>(floor-three))
     (expect-eq !>((weld unpredicted ~[(card-in %c1) (card-in %c3)])) !>(floor-four))
+  ==
+::
+++  test-rwkv-predictions-require-exact-replay
+  ^-  tang
+  =/  core  (rwkv-answered rwkv-deck ~[%c2])
+  =.  core  (do core [%answered-item ~zod %s1 %c1 %good])
+  =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (head-of core)
+  =/  exact  (command-for core (predict top ~[[%c1 .~0.2] [%c2 .~0.1]]))
+  =.  core  (do-command core exact)
+  =/  check
+    |=  rows=(list [@tas @rd])
+    ^-  tang
+    =/  cmd  (command-for core (predict top rows))
+    =/  after  (do-command core cmd)
+    =/  receipt  (peek-receipt after cmd)
+    ;:  weld
+      (expect-eq !>('conflict') !>((json-text receipt 'status')))
+      (expect-eq !>('replay-mismatch') !>((json-text receipt 'reason')))
+      (expect-eq !>(predictions:(saved core)) !>(predictions:(saved after)))
+      (expect-eq !>((peek-queue core)) !>((peek-queue after)))
+    ==
+  ;:  weld
+    (expect-eq !>('ok') !>((json-text (peek-receipt core exact) 'status')))
+    (expect-eq !>(b+%.y) !>((json-field (peek-rwkv core) 'fresh')))
+    (check ~[[%c1 .~0.9]])
+    (check ~[[%c1 .~0.9] [%c2 .~0.8] [%c3 .~0.1]])
+    (check ~[[%c1 .~0.9] [%c3 .~0.1]])
   ==
 ::
 ++  test-rwkv-stale-predictions-fall-back
@@ -1282,15 +1321,15 @@
 ++  test-rwkv-answer-facts-follow-the-grade
   ^-  tang
   =/  core  rwkv-deck
-  =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
+  =.  core  (do core [%set-rwkv-config (rwkv-on 1)])
   =.  core
-    (do core (predict (head-of core) ~[[%c2 .~0.5] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]]))
+    (do core (predict (head-of core) ~[[%c1 .~0.5]]))
   =/  held  (peek-queue core)
   =^  cards  core  (run core [%answered-item ~zod %s1 %c3 %good])
   =/  queue  (peek-queue core)
   =/  facts  (feed-facts cards)
   ;:  weld
-    (expect-eq !>(`(list review)`~[(card-in %c2)]) !>(held))
+    (expect-eq !>(`(list review)`~[(card-in %c1)]) !>(held))
     (expect-eq !>(b+%.n) !>((json-field (peek-rwkv core) 'fresh')))
     %+  expect-eq  !>(`(list review)`~[(card-in %c2) (card-in %c4) (card-in %c5)])
     !>((sort queue aor))
@@ -1306,9 +1345,10 @@
   ^-  tang
   ::  keep c1 scheduled past the reload that expires the scores
   =/  core  (do rwkv-deck [%answered-item ~zod %s1 %c1 %good])
+  =.  core  (rwkv-answered core ~[%c2 %c3 %c4 %c5])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =/  sm2  (peek-queue core)
-  =/  scores  (predict (head-of core) ~[[%c2 .~0.99] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]])
+  =/  scores  (predict (head-of core) ~[[%c1 .~0.99] [%c2 .~0.99] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]])
   =^  sent  core  (run core scores)
   =/  held  (peek-queue core)
   =/  wire  /rwkv-expiry/(scot %da fixed-now)
@@ -1347,7 +1387,7 @@
   ::  only prediction expiry should publish on this reload
   =/  core  (do rwkv-deck [%answered-item ~zod %s1 %c1 %good])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
-  =.  core  (do core (predict (head-of core) ~[[%c2 .~0.99]]))
+  =.  core  (do core (predict (head-of core) ~[[%c1 .~0.1]]))
   =/  subs=bitt:gall
     %-  my
     :~  [~[/one] ~nec /seer-primary]
@@ -1472,7 +1512,7 @@
     :_  core
     %+  weld  (expect-queue-facts before cards core)
     (expect-eq !>(moves) !>(!=(before (peek-queue core))))
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c4])
   =^  added  core
     (step core [%new-item ~zod ~zod %s1 %c6 'Card' *perm-config 'front' 'back'] &)
   =^  deleted  core  (step core [%delete-item %s1 %c3] &)
@@ -1526,10 +1566,8 @@
   =/  sent  (send core owner %'POST' '/apps/seer/actions/rwkv-predictions' ~ `[(met 3 body) body])
   [(status -.sent) +.sent]
 ::
-::  the predictions POST decodes any card key, including ids the
-::  importer makes and another ship's cards, whose scores leave ours
-::  alone, and rejects a malformed batch whole (400) or a stale head
-::  (409) without touching the stored predictions
+::  the predictions post accepts imported ids but refuses foreign cards,
+::  malformed rows and stale heads without replacing the stored scores
 ::
 ++  test-rwkv-predictions-post
   ^-  tang
@@ -1537,15 +1575,18 @@
   =/  core  rwkv-deck
   =.  core
     (do core [%new-item ~zod ~zod %s1 imported 'Card' *perm-config 'front' 'back'])
+  =.  core  (rwkv-answered core ~[imported %c2])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =/  sm2  (peek-queue core)
   =/  good=@t
     %-  crip
     ;:  weld
       "[\{\"owner\":\"~zod\",\"stack\":\"s1\",\"item\":\"0v5-q3les-klmn1-ljt4k\",\"ppm\":100000},"
-      "\{\"owner\":\"~sampel-palnet\",\"stack\":\"s1\",\"item\":\"c1\",\"ppm\":1},"
+      "\{\"owner\":\"~zod\",\"stack\":\"s1\",\"item\":\"c1\",\"ppm\":990000},"
       "\{\"owner\":\"~zod\",\"stack\":\"s1\",\"item\":\"c2\",\"ppm\":200000}]"
     ==
+  =/  foreign=@t
+    '[{"owner":"~sampel-palnet","stack":"s1","item":"c1","ppm":1}]'
   =/  bad=@t
     %-  crip
     ;:  weld
@@ -1560,6 +1601,7 @@
     ==
   =^  good-status  core  (post-predictions core 'good' (head-of core) good)
   =/  ranked  (peek-queue core)
+  =^  foreign-status  core  (post-predictions core 'foreign' (head-of core) foreign)
   =^  bad-status  core  (post-predictions core 'bad' (head-of core) bad)
   =/  after-bad  (peek-queue core)
   =^  twice-status  core  (post-predictions core 'twice' (head-of core) twice)
@@ -1568,6 +1610,7 @@
   ;:  weld
     (expect-eq !>(200) !>(good-status))
     (expect-eq !>(`(list review)`[(card-in imported) (card-in %c2) rest]) !>(ranked))
+    (expect-eq !>(409) !>(foreign-status))
     (expect-eq !>(400) !>(bad-status))
     (expect-eq !>(ranked) !>(after-bad))
     (expect-eq !>(400) !>(twice-status))
@@ -1579,7 +1622,7 @@
   ^-  tang
   =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
   =/  top  (head-of core)
-  =.  core  (do core (predict top ~[[%c2 .~0.1]]))
+  =.  core  (do core (predict top ~[[%c1 .~0.1]]))
   =/  epoch  (slav %da (peek-epoch core))
   =/  rows=(map card-key @rd)  (malt ~[[[~zod %s1 %c1] .~0.9]])
   =/  old  [%rwkv-predictions top rows]
@@ -1607,7 +1650,7 @@
   =/  core  rwkv-deck
   =/  cfg  (rwkv-on 200)
   =.  core  (do core [%set-rwkv-config cfg])
-  =.  core  (do core (predict (head-of core) ~[[%c2 .~0.1]]))
+  =.  core  (do core (predict (head-of core) ~[[%c1 .~0.1]]))
   =/  queue  (peek-queue core)
   =/  status
     |=  act=action
@@ -1615,15 +1658,15 @@
     =/  cmd  (command-for core act)
     (json-text (peek-receipt (do-command core cmd) cmd) 'status')
   =/  after-nan  (do core [%set-rwkv-config cfg(target .~nan)])
-  =/  after-big  (do core (predict (head-of core) ~[[%c3 .~1.25]]))
+  =/  after-big  (do core (predict (head-of core) ~[[%c1 .~1.25]]))
   ;:  weld
     (expect-eq !>('invalid') !>((status [%set-rwkv-config cfg(target .~nan)])))
     (expect-eq !>('invalid') !>((status [%set-rwkv-config cfg(target .~1.5)])))
     (expect-eq !>('invalid') !>((status [%set-rwkv-config cfg(min-daily 3, max-daily 2)])))
     (expect-eq !>('invalid') !>((status [%set-rwkv-config cfg(artifact-hash `(bex 256))])))
-    (expect-eq !>('invalid') !>((status (predict (head-of core) ~[[%c3 .~1.25]]))))
-    (expect-eq !>('invalid') !>((status (predict (head-of core) ~[[%c3 .~nan]]))))
-    (expect-eq !>('conflict') !>((status (predict 5 ~[[%c3 .~0.1]]))))
+    (expect-eq !>('invalid') !>((status (predict (head-of core) ~[[%c1 .~1.25]]))))
+    (expect-eq !>('invalid') !>((status (predict (head-of core) ~[[%c1 .~nan]]))))
+    (expect-eq !>('conflict') !>((status (predict 5 ~[[%c1 .~0.1]]))))
     (expect-eq !>('ok') !>((status [%set-rwkv-config cfg(target .~1, min-daily 200)])))
     (expect-eq !>(n+'900000') !>((json-field (peek-rwkv after-nan) 'target_ppm')))
     (expect-eq !>(queue) !>((peek-queue after-nan)))
@@ -1636,16 +1679,16 @@
 ::
 ++  test-rwkv-artifact-change-invalidates
   ^-  tang
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c2 %c3 %c4 %c5])
   =/  cfg  (rwkv-on 200)
   =.  core  (do core [%set-rwkv-config cfg])
   =/  sm2  (peek-queue core)
-  =.  core
-    (do core (predict (head-of core) ~[[%c2 .~0.99] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]]))
+  =/  scores  (predict (head-of core) ~[[%c1 .~0.99] [%c2 .~0.99] [%c3 .~0.99] [%c4 .~0.99] [%c5 .~0.99]])
+  =.  core  (do core scores)
   =/  retargeted  (do core [%set-rwkv-config cfg(target .~0.5)])
   =/  moved  (do core [%set-rwkv-config cfg(artifact-url `'https://cdn.example/n.json')])
   =/  repinned  (do core [%set-rwkv-config cfg(artifact-hash `0xbeef)])
-  =/  old-pin  (command-for repinned (predict (head-of repinned) ~[[%c2 .~0.99]]))
+  =/  old-pin  (command-for repinned scores)
   =/  refused  (do-command repinned old-pin)
   ;:  weld
     (expect-eq !>(`(list review)`~) !>((peek-queue core)))
@@ -2178,7 +2221,7 @@
     =/  st  (saved core)
     %-  en-xml:html
     %:  render:index
-      ~zod  ~  stacks.st  stack-subs.st  ~  ~  ~  *evidence-state  ~  ~  ~  (peek-queue core)  ~
+      ~zod  fixed-now  ~  stacks.st  stack-subs.st  ~  ~  ~  *evidence-state  ~  ~  ~  (peek-queue core)  ~
       page  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
     ==
   =/  check
@@ -2220,7 +2263,7 @@
     =/  html
       %-  en-xml:html
       %:  render:index
-        ~zod  ~  (malt ~[[%s1 parent]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~[[~zod %s1 %c1]]  `'revision'
+        ~zod  fixed-now  ~  (malt ~[[%s1 parent]])  ~  ~  ~  ~  *evidence-state  ~  ~  ~  ~[[~zod %s1 %c1]]  `'revision'
         [%review ~]  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  loader
       ==
     =/  tag  "class=\"interval\">"
@@ -3267,6 +3310,53 @@
     [id row(name id, author.content ~nec, filename.content id)]
   =/  source  (create-stack:effects [~nec 'Bulk' %bulk %none fixed-now fixed-now] rows)
   +:(on-agent:ag /import/~nec/bulk [%fact %seer-stack !>(source)])
+::
+++  test-change-budget-includes-request
+  ^-  tang
+  =/  core  (do (bulk-follow 255) [%copy-stack ~nec %bulk %.n])
+  =/  op=state-operation  [%delete-stack %bulk '' '' '' '' 'Bulk' '' '']
+  =/  fences  (capture-preconditions:effects ~zod versions.operating:(saved core) ~[op])
+  =/  cmd  (command-for core [%propose-change %drop 'Delete' 'Remove bulk' ~[op] fences])
+  =.  core  (do-command core cmd)
+  =/  receipt  (peek-receipt core cmd)
+  ;:  weld
+    (expect-eq !>('budget-exhausted') !>((json-text receipt 'status')))
+    (expect-eq !>('affected-limit') !>((json-text receipt 'reason')))
+    (expect-eq !>(%.n) !>((~(has by changes:(peek-ai core)) %drop)))
+  ==
+::
+++  test-change-budget-counts-archived-contexts-once
+  ^-  tang
+  ::  253 cards, their stack, the change and one active source fit.
+  ::  queueing an already queued card stamps neither it nor its parent.
+  =/  core  (do (bulk-follow 253) [%copy-stack ~nec %bulk %.n])
+  =.  core  (do core [%new-stack %s1 'Other' ~])
+  =.  core  (do core [%new-item ~zod ~zod %s1 %c1 'Card' *perm-config 'front' 'back'])
+  =.  core  (do core [%add-context-source %note [%stack ~zod %bulk `%c1] %note 'Note' '' 'Text'])
+  =/  ops=(list state-operation)
+    :~  [%delete-stack %bulk '' '' '' '' 'Bulk' '' '']
+        [%queue-card %s1 %c1 '' '' '' 'Card' 'front' 'back']
+    ==
+  =/  fences  (capture-preconditions:effects ~zod versions.operating:(saved core) ops)
+  =.  core  (do core [%propose-change %drop 'Delete' 'Remove bulk' ops fences])
+  =/  digest  (need plan:(~(got by changes:(peek-ai core)) %drop))
+  =.  core  (do core [%add-context-source %extra [%stack ~zod %bulk ~] %note 'Extra' '' 'Text'])
+  =/  preview  (need ((soft json) (peek-noun core /x/preview-change/drop/[(scot %ud 262.144)])))
+  =/  inbox  -:(send core owner %'GET' '/apps/seer/inbox' ~ ~)
+  =/  cmd  (command-for core [%apply-change %drop digest])
+  =/  refused  (do-command core cmd)
+  =/  ready  (do refused [%remove-context-source %extra])
+  =/  applied  (do ready [%apply-change %drop digest])
+  ;:  weld
+    (expect-eq !>('budget-exhausted') !>((json-text preview 'status')))
+    (expect-eq !>('affected-limit') !>((json-text preview 'reason')))
+    (expect-eq !>(`(list @t)`~) !>((form-values inbox "digest")))
+    (expect-eq !>('affected-limit') !>((json-text (peek-receipt refused cmd) 'reason')))
+    (expect-eq !>((peek-stack core %bulk)) !>((peek-stack refused %bulk)))
+    (expect-eq !>(~) !>((peek-stack applied %bulk)))
+    (expect-eq !>(%.n) !>(active:(~(got by contexts:(peek-ai applied)) %note)))
+    (expect-eq !>(%applied) !>(status:(~(got by changes:(peek-ai applied)) %drop)))
+  ==
 ::
 ++  test-stack-budget-commands
   ^-  tang
@@ -6293,7 +6383,7 @@
   =/  stack  (create-stack:effects [~zod 'Notes' %s1 %none fixed-now fixed-now] ~)
   %-  en-xml:html
   %:  render:index
-    ~zod  ~  (malt ~[[%s1 stack]])  ~  ~  ~  contexts  evidence  ~  ~  ~  ~  ~
+    ~zod  fixed-now  ~  (malt ~[[%s1 stack]])  ~  ~  ~  contexts  evidence  ~  ~  ~  ~  ~
     page  ~  ~  ~  ~  ~  ~  ~  *agent-state  *learning-state  ~  %.n
   ==
 ::
@@ -7339,7 +7429,7 @@
   ^-  manx
   =/  st  (saved core)
   %:  render:index
-    ~zod  ~  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
+    ~zod  fixed-now  ~  stacks.st  ~  ~  questions.st  contexts.st  evidence.st
     models.st  ~  ~  ~  ~  [%stack ~zod %s1]  ~  ~  ~  ~  ~  ~  ~
     operating.st  learning.st  ~  %.n
   ==
@@ -7729,10 +7819,10 @@
 ::
 ++  test-conditional-answer-refuses-a-moved-head
   ^-  tang
-  =/  core  rwkv-deck
+  =/  core  (rwkv-answered rwkv-deck ~[%c2 %c3])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
-  =/  c3-first  ~[[%c3 .~0.1] [%c2 .~0.2]]
-  =/  c2-first  ~[[%c2 .~0.1] [%c3 .~0.2]]
+  =/  c3-first  ~[[%c3 .~0.1] [%c2 .~0.2] [%c1 .~0.99]]
+  =/  c2-first  ~[[%c2 .~0.1] [%c3 .~0.2] [%c1 .~0.99]]
   =/  c3-c2  `(list review)`~[(card-in %c3) (card-in %c2)]
   =/  c2-c3  `(list review)`~[(card-in %c2) (card-in %c3)]
   =/  heads
@@ -8142,12 +8232,8 @@
   =/  [peer=agent:gall core=agent:gall]  followed-head
   =/  ours=review  [~zod %shared %remote]
   =/  theirs=review  [~nec %shared %remote]
-  ::  an answer to another card of ours gives the replay a head for
-  ::  the score to cite
-  ::
-  =.  core  (do core [%new-stack %s1 'Stack one' ~])
-  =.  core  (do core [%new-item ~zod ~zod %s1 %c1 'Card' *perm-config 'front' 'back'])
-  =.  core  (do core [%answered-item ~zod %s1 %c1 %good])
+  =.  core  (do core [%review-stack ~zod %shared])
+  =.  core  (do core [%answered-item ~zod %shared %remote %good])
   =.  core  (do core [%review-stack ~zod %shared])
   =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
   =.  core

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 
 const desk = new URL("../desk/", import.meta.url);
 const index = (await readFile(new URL("app/seer/index.hoon", desk), "utf8")).split("\n");
@@ -38,6 +39,49 @@ const BROWSE = "/apps/seer/clay-browse";
 const CARD = "~nec|shared|card";
 const reveal = (revision) => `reveal|${CARD}|${revision}`;
 const CALL_MS = 10_000;
+
+test("form operation ids are independent across renders and stable across retries", () => {
+  const script = index.join("\n").split(";script:'''").slice(1)
+    .map((part) => part.split("'''")[0]).find((part) => part.includes("htmx:configRequest"));
+  const listeners = {};
+  const base = "a".repeat(128);
+  const first = { value: base, dataset: {} };
+  const inputs = [first];
+  const selector = "input[type=hidden][name=operation-id]";
+  const document = {
+    addEventListener(name, fn) { listeners[name] = fn; },
+    querySelectorAll(query) {
+      assert.equal(query, "form " + selector);
+      return inputs;
+    },
+  };
+  runInNewContext(script, { document, crypto });
+  listeners.DOMContentLoaded();
+  const id = first.value;
+  assert.ok(id.length && id.length <= 128 && id !== base);
+  const swapped = { value: base, dataset: {} };
+  inputs.push(swapped);
+  listeners["htmx:afterSwap"]();
+  assert.notEqual(swapped.value, base);
+  assert.notEqual(swapped.value, id);
+  const submit = (input, type) => {
+    const target = { closest: () => target, querySelector: (q) => q === selector && input };
+    const detail = { parameters: { "operation-id": input.value } };
+    listeners[type]({ target, type, detail });
+    return detail.parameters["operation-id"];
+  };
+  submit(first, "submit");
+  assert.equal(submit(first, "htmx:configRequest"), id);
+  const late = { value: base, dataset: {} };
+  const sent = submit(late, "htmx:configRequest");
+  assert.notEqual(sent, base);
+  assert.equal(sent, late.value);
+  const restored = structuredClone(first);
+  inputs.push(restored);
+  listeners["htmx:historyRestore"]();
+  assert.notEqual(restored.value, id);
+  assert.equal(first.value, id);
+});
 
 function review(revision) {
   const form = (grade) => `
@@ -603,6 +647,8 @@ test("a keyboard save derives the card title and ID and leaves Front ready for a
   await browser.run(`document.querySelector("summary").click(); true`);
   await browser.run(`document.querySelector('[name="front"]').focus(); true`);
   for (const modifiers of [2, 4]) {
+    const operation = await browser.run(`document.querySelector('[name="operation-id"]').value`);
+    assert.match(operation, modifiers === 2 ? /^initial-/ : /^retry-/);
     await browser.send("Input.insertText", { text: "What is Nock?" });
     await browser.run(`document.querySelector('[name="back"]').focus(); true`);
     await browser.send("Input.insertText", { text: "A virtual machine" });
@@ -610,7 +656,7 @@ test("a keyboard save derives the card title and ID and leaves Front ready for a
       type: "keyDown", key: "Enter", code: "Enter", modifiers, windowsVirtualKeyCode: 13,
     }));
     assert.deepEqual(server.created, { front: "What is Nock?", back: "A virtual machine",
-      title: "What is Nock?", name: "what-is-nock", "operation-id": modifiers === 2 ? "initial" : "retry" });
+      title: "What is Nock?", name: "what-is-nock", "operation-id": operation });
     assert.deepEqual(await browser.run(`[document.activeElement.name, document.activeElement.value,
       document.querySelector("details").open]`), ["front", "", true]);
   }
@@ -696,22 +742,26 @@ test("a refused mobile add keeps the notice and draft together and retries with 
   await browser.run(`document.querySelector(".address").open = true`);
   await type("name", "one");
   const save = () => browser.swap(() => browser.run(`document.querySelector(".card-form button").click()`));
+  const initial = await browser.run(`document.querySelector('[name="operation-id"]').value`);
+  assert.match(initial, /^initial-/);
   await save();
   assert.deepEqual(server.created, { front: "One?", back: "A response worth keeping.",
-    title: "My title", name: "one", "operation-id": "initial" });
+    title: "My title", name: "one", "operation-id": initial });
+  const retry = await browser.run(`document.querySelector('[name="operation-id"]').value`);
+  assert.match(retry, /^retry-/);
   assert.deepEqual(await browser.run(`(() => {
     const notice = document.querySelector(".card-composer[open] #request-notice");
     const r = notice.getBoundingClientRect();
     return [notice.querySelector("p").innerText, r.top >= 0 && r.bottom <= innerHeight && r.height > 0,
       document.activeElement.name !== "front", document.querySelector("[data-address]").value,
       Object.fromEntries(new FormData(document.querySelector(".card-form")))];
-  })()`), [server.addNotice, true, true, "one", { ...server.created, "operation-id": "retry" }]);
+  })()`), [server.addNotice, true, true, "one", { ...server.created, "operation-id": retry }]);
   server.addNotice = "Card added.";
   await type("front", "Revised?");
   await type("name", "two");
   await save();
   assert.deepEqual(server.created, { front: "Revised?", back: "A response worth keeping.",
-    title: "My title", name: "two", "operation-id": "retry" });
+    title: "My title", name: "two", "operation-id": retry });
   assert.deepEqual(await browser.run(`[document.activeElement.name, document.activeElement.value]`), ["front", ""]);
 });
 
