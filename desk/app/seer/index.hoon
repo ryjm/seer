@@ -520,6 +520,19 @@
       ==
     ==
   ::
+  ++  work-fields
+    |=  key=entity-key
+    ^-  (list manx)
+    =/  ver  (~(get by versions.control) key)
+    =/  job  (~(get by jobs.control) key)
+    ?~  ver  ~
+    ?~  job  ~
+    :~
+      ;input(type "hidden", name "work-incarnation", value (scow %ud incarnation.u.ver));
+      ;input(type "hidden", name "work-attempt", value (scow %ud attempt.u.job));
+      ;input(type "hidden", name "work-execution", value (trip execution.u.job));
+    ==
+  ::
   ++  work-panel
     |=  [key=entity-key return=@t]
     ^-  manx
@@ -553,6 +566,7 @@
             ;input(type "hidden", name "work-owner", value (scow %p owner.key));
             ;input(type "hidden", name "work-scope", value (trip scope.key));
             ;input(type "hidden", name "work-id", value (trip id.key));
+            ;*  (work-fields key)
             ;*  ?:  ?=(%stack -.page)
                   (context-return-fields [%stack owner.page name.page ~])
                 ?:  ?=(%stack-browse -.page)
@@ -4498,6 +4512,8 @@
       =action   url
       =hx-post  url
       ;input(type "hidden", name "change-id", value (trip change-id));
+      ;*  ?.  =(url "/apps/seer/actions/retry-change")  ~
+          (work-fields [%change our %root change-id])
       ;+  button
     ==
   ::
@@ -6427,6 +6443,7 @@
               =action   url
               =hx-post  url
               =hx-swap  "outerHTML"
+              ;*  (work-fields [%question our %root question-id])
               ;input(type "hidden", name "question-id", value (trip question-id));
               ;input(type "hidden", name "owner", value (scow %p owner.job));
               ;input(type "hidden", name "stack", value (trip stack.job));

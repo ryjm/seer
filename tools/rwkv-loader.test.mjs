@@ -128,6 +128,7 @@ test("verified artifact with stub engine pokes predictions", async () => {
   assert.deepEqual({ ...fields, predictions: JSON.parse(fields.predictions) }, {
     "idempotency-epoch": "~2026.9.2",
     "operation-id": "rwkv-3-1000",
+    "now-ms": "1000",
     head: "3",
     artifact: hash,
     predictions: [
@@ -651,6 +652,17 @@ async function page({ fail } = {}) {
 }
 
 const CDN = (path) => [`https://cdn.example/rwkv/${path}`, "omit"];
+
+test("each batch for the same head posts the ship time used for inference", async () => {
+  const p = await page();
+  const times = [1788307200123, 1788307200456];
+  for (const now_ms of times) {
+    p.configure({ now_ms });
+    await p.run();
+  }
+  assert.deepEqual(p.loaded[0].inputs.map((input) => input.now_ms), times);
+  assert.deepEqual(p.posts.map(({ body }) => new URLSearchParams(body).get("now-ms")), times.map(String));
+});
 
 test("a page loads the engine once; later runs fetch only the config", async () => {
   const p = await page();

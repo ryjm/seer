@@ -1548,23 +1548,29 @@
     replayed  applied  copied  gone
   ==
 ::
-::  +post-predictions: the loader's POST through the real HTTP decoder;
-::  the response status and the next core
+::  +post-predictions: deliver the loader's batch at .now, omitting
+::  the query time only for an old loader
 ::
 ++  post-predictions
-  |=  [core=agent:gall op=@t top=@ud rows=@t]
-  ^-  [@ud agent:gall]
+  |=  [core=agent:gall op=@t top=@ud rows=@t ms=(unit @t) now=@da]
+  ^-  [res=simple-payload:http cards=(list card:agent:gall) core=agent:gall]
   =/  body=@t
     %-  crip
     ;:  weld
       "idempotency-epoch="  (trip (peek-epoch core))
       "&operation-id="  (trip op)
       "&head="  ((d-co:co 1) top)
+      ?~(ms "" (weld "&now-ms=" (trip u.ms)))
       "&artifact="  ((x-co:co 64) pinned-artifact)
       "&predictions="  (en-urlt:html (trip rows))
     ==
-  =/  sent  (send core owner %'POST' '/apps/seer/actions/rwkv-predictions' ~ `[(met 3 body) body])
-  [(status -.sent) +.sent]
+  =/  request=inbound-request:eyre
+    %*  .  *inbound-request:eyre
+      authenticated  %.y
+      request  [%'POST' '/apps/seer/actions/rwkv-predictions' ~ `[(met 3 body) body]]
+    ==
+  =/  bowl  (eyre-bowl ~zod 'blob')
+  (exchange-in 0 ~(. core bowl(now now)) request)
 ::
 ::  the predictions post accepts imported ids but refuses foreign cards,
 ::  malformed rows and stale heads without replacing the stored scores
@@ -1599,23 +1605,99 @@
       "[\{\"owner\":\"~zod\",\"stack\":\"s1\",\"item\":\"c3\",\"ppm\":1},"
       "\{\"owner\":\"~zod\",\"stack\":\"s1\",\"item\":\"c3\",\"ppm\":2}]"
     ==
-  =^  good-status  core  (post-predictions core 'good' (head-of core) good)
+  =/  ms  (json-field (peek-rwkv core) 'now_ms')
+  ?>  ?=(%n -.ms)
+  =/  accepted  (post-predictions core 'good' (head-of core) good `p.ms fixed-now)
+  =.  core  core.accepted
   =/  ranked  (peek-queue core)
-  =^  foreign-status  core  (post-predictions core 'foreign' (head-of core) foreign)
-  =^  bad-status  core  (post-predictions core 'bad' (head-of core) bad)
-  =/  after-bad  (peek-queue core)
-  =^  twice-status  core  (post-predictions core 'twice' (head-of core) twice)
-  =^  stale-status  core  (post-predictions core 'stale' 5 good)
+  =/  refused  (post-predictions core 'foreign' (head-of core) foreign `p.ms fixed-now)
+  =/  mismatch  (need (de:json:html q:(need data.res.refused)))
+  =/  invalid  (post-predictions core.refused 'bad' (head-of core) bad `p.ms fixed-now)
+  =/  after-bad  (peek-queue core.invalid)
+  =/  duplicate  (post-predictions core.invalid 'twice' (head-of core) twice `p.ms fixed-now)
+  =/  stale  (post-predictions core.duplicate 'stale' 5 good `p.ms fixed-now)
   =/  rest  (skip sm2 |=(rev=review |(=(%c2 item.rev) =(imported item.rev))))
   ;:  weld
-    (expect-eq !>(200) !>(good-status))
+    (expect-eq !>(200) !>((status res.accepted)))
     (expect-eq !>(`(list review)`[(card-in imported) (card-in %c2) rest]) !>(ranked))
-    (expect-eq !>(409) !>(foreign-status))
-    (expect-eq !>(400) !>(bad-status))
+    (expect-eq !>(409) !>((status res.refused)))
+    (expect-eq !>('replay-mismatch') !>((json-text mismatch 'reason')))
+    (expect-eq !>(400) !>((status res.invalid)))
     (expect-eq !>(ranked) !>(after-bad))
-    (expect-eq !>(400) !>(twice-status))
-    (expect-eq !>(409) !>(stale-status))
-    (expect-eq !>(ranked) !>((peek-queue core)))
+    (expect-eq !>(400) !>((status res.duplicate)))
+    (expect-eq !>(409) !>((status res.stale)))
+    (expect-eq !>(ranked) !>((peek-queue core.stale)))
+  ==
+::
+++  test-rwkv-post-uses-query-time
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (head-of core)
+  =/  rows  '[{"owner":"~zod","stack":"s1","item":"c1","ppm":100000}]'
+  =/  at  (add fixed-now (div ~s1 2))
+  =/  due  (add at rwkv-max-age)
+  =/  first  (json-field (peek-rwkv core) 'now_ms')
+  =/  second  (json-field (peek-rwkv (when core at)) 'now_ms')
+  ?>  ?&(?=(%n -.first) ?=(%n -.second))
+  ::  the scry can round up by a fraction of a millisecond
+  =/  rounded  (post-predictions core 'rounded' top rows `p.second (sub at (div ~s1 4.000)))
+  =/  newer  (post-predictions core 'newer' top rows `p.second (add fixed-now ~m1))
+  =/  stored  (need predictions:(saved core.newer))
+  =/  other  '[{"owner":"~zod","stack":"s1","item":"c1","ppm":990000}]'
+  =/  older  (post-predictions core.newer 'older' top other `p.first (add fixed-now ~m2))
+  =/  replay  (post-predictions core.newer 'newer' top rows `p.first (add fixed-now ~m2))
+  =/  expired  (post-predictions core 'expired' top rows `p.second due)
+  =/  receipt  (need (de:json:html q:(need data.res.older)))
+  =/  late  (need (de:json:html q:(need data.res.expired)))
+  =/  wire  /rwkv-expiry/(scot %da at)
+  =/  woken  +:(on-arvo:(when core.older due) wire wake)
+  ;:  weld
+    (expect-eq !>(200) !>((status res.rounded)))
+    (expect-eq !>(200) !>((status res.newer)))
+    (expect-eq !>(at) !>(computed-at.stored))
+    (expect-eq !>(`due) !>((wait-on cards.newer wire)))
+    (expect-eq !>(409) !>((status res.older)))
+    (expect-eq !>('conflict') !>((json-text receipt 'status')))
+    (expect-eq !>('stale-predictions') !>((json-text receipt 'reason')))
+    (expect-eq !>(`stored) !>(predictions:(saved core.older)))
+    (expect-eq !>((peek-queue core.newer)) !>((peek-queue core.older)))
+    (expect-eq !>(~) !>((waits cards.older)))
+    (expect-eq !>(409) !>((status res.replay)))
+    (expect-eq !>(409) !>((status res.expired)))
+    (expect-eq !>('conflict') !>((json-text late 'status')))
+    (expect-eq !>('stale-predictions') !>((json-text late 'reason')))
+    (expect-eq !>(~) !>(predictions:(saved core.expired)))
+    (expect-eq !>(~) !>((waits cards.expired)))
+    (expect-eq !>(~) !>(predictions:(saved woken)))
+    (expect-eq !>(b+%.n) !>((json-field (peek-rwkv (at-time core.older due)) 'fresh')))
+  ==
+::
+++  test-rwkv-post-validates-query-time
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (head-of core)
+  =/  rows  '[{"owner":"~zod","stack":"s1","item":"c1","ppm":100000}]'
+  =/  old  (post-predictions core 'legacy' top rows ~ fixed-now)
+  =/  stored  (need predictions:(saved core.old))
+  =/  future  (json-field (peek-rwkv (when core in-one-hour)) 'now_ms')
+  ?>  ?=(%n -.future)
+  ;:  weld
+    (expect-eq !>(200) !>((status res.old)))
+    (expect-eq !>(fixed-now) !>(computed-at.stored))
+    ^-  tang
+    %-  zing
+    %+  turn  `(list @t)`~['' '-1' '1.5' 'oops' '99999999999999999' p.future]
+    |=  ms=@t
+    ^-  tang
+    =/  sent  (post-predictions core 'invalid' top rows `ms fixed-now)
+    =/  receipt  (need (de:json:html q:(need data.res.sent)))
+    ;:  weld
+      (expect-eq !>(409) !>((status res.sent)))
+      (expect-eq !>('invalid') !>((json-text receipt 'status')))
+      (expect-eq !>('invalid-predictions') !>((json-text receipt 'reason')))
+      (expect-eq !>(~) !>(predictions:(saved core.sent)))
+      (expect-eq !>(~) !>((waits cards.sent)))
+    ==
   ==
 ::
 ++  test-rwkv-legacy-predictions-refused
@@ -5260,6 +5342,31 @@
     (expect-eq !>(~) !>((requests moves)))
   ==
 ::
+::  the answer arrives after the duplicate was queued. only the next
+::  distinct question should take the newly freed provider slot.
+::
+++  test-queued-question-reuses-answer
+  ^-  tang
+  =/  core  core:connected-question
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =^  queued  core  (run core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =/  pending  (need (peek-work core %question %root %q2))
+  =.  core  (when core (add fixed-now ~s1))
+  =.  core  (do core [%ask-card %q3 ~zod %s1 %c1 %ask profile 'Explain more' ~ 65.536 32.768])
+  =^  cards  core  (on-arvo:core (request-wire %question %q1 1) (finished 200 ~ (codex-answer 'Explanation' 10 5)))
+  =/  questions  questions:(peek-ai core)
+  =/  original  (~(got by questions) %q1)
+  =/  reused  (~(got by questions) %q2)
+  =/  job  (need (peek-work core %question %root %q2))
+  ;:  weld
+    (expect-eq !>(~) !>((requests queued)))
+    (expect-eq !>([%queued 0]) !>([execution.pending attempt.pending]))
+    (expect-eq !>([%answered 'Explanation' citations.original]) !>([status response citations]:reused))
+    (expect-eq !>([%succeeded 0 ~]) !>([execution attempt deadline]:job))
+    (expect-eq !>(1) !>(reuse-count.learning:(saved core)))
+    (expect-eq !>(~[(request-wire %question %q3 1)]) !>((turn (requests cards) |=([w=path *] ^-(path w)))))
+  ==
+::
 ::  Exact retained asks avoid a second invocation; changed inputs cannot reuse.
 ::
 ++  test-source-qualified-answer-reuse
@@ -6217,6 +6324,85 @@
   =/  receipt  (~(got by receipts.operating:(saved core.sent)) [(slav %da epoch) 'submit'])
   [receipt sent]
 ::
+++  work-query
+  |=  [page=simple-payload:http n=@ud]
+  ^-  @t
+  =/  inc  (snag n (form-values page "work-incarnation"))
+  =/  attempt  (snag n (form-values page "work-attempt"))
+  =/  execution  (snag n (form-values page "work-execution"))
+  (crip "&work-incarnation={(trip inc)}&work-attempt={(trip attempt)}&work-execution={(trip execution)}")
+::
+++  test-question-work-forms
+  ^-  tang
+  =/  core  core:connected-question
+  =/  key  'return=review&work-kind=question&work-owner=~zod&work-scope=root&work-id=q1'
+  =/  cancel  (cat 3 key (work-query -:(show core) 0))
+  =/  question  'return=review&owner=~zod&stack=s1&question-id=q1'
+  =/  failed  +:(on-arvo:core (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
+  =/  page  -:(show failed)
+  =/  retry  (cat 3 question (work-query page 0))
+  =/  dismiss  (cat 3 question (work-query page 1))
+  =/  running  (do failed [%retry-card-question %q1])
+  =/  again  +:(on-arvo:running (request-wire %question %q1 2) (finished 503 ~ 'down'))
+  =/  stopped  (post-form running 'cancel-work' cancel)
+  =/  retried  (post-form again 'retry-card-question' retry)
+  =/  deleted  (post-form again 'delete-card-question' dismiss)
+  =/  current  (post-form failed 'delete-card-question' dismiss)
+  =/  stale
+    |=  r=operation-receipt
+    (expect-eq !>([%conflict %stale-form]) !>([status.r reason.r]))
+  ;:  weld
+    (stale receipt:(post-form core 'cancel-work' key))
+    (stale receipt:(post-form failed 'cancel-work' cancel))
+    (stale receipt.stopped)
+    (expect-eq !>(~) !>((cancels cards.stopped)))
+    (expect-eq !>((peek-work running %question %root %q1)) !>((peek-work core.stopped %question %root %q1)))
+    (stale receipt.retried)
+    (expect-eq !>(~) !>((requests cards.retried)))
+    (stale receipt.deleted)
+    (expect-eq !>(questions:(peek-ai again)) !>(questions:(peek-ai core.deleted)))
+    (expect-eq !>(%ok) !>(status.receipt.current))
+    (expect-eq !>(~) !>(questions:(peek-ai core.current)))
+  ==
+::
+::  the new question has the same id, execution state and attempt
+::
+++  test-cancel-refuses-recreated-question
+  ^-  tang
+  =/  core  core:connected-question
+  =/  key  'return=review&work-kind=question&work-owner=~zod&work-scope=root&work-id=q1'
+  =/  fields  (cat 3 key (work-query -:(show core) 0))
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%delete-card-question %q1])
+  =.  core  (do core [%ask-card %q1 ~zod %s1 %c1 %ask profile 'Another' ~ 65.536 32.768])
+  =/  job  (need (peek-work core %question %root %q1))
+  =/  old  (post-form core 'cancel-work' fields)
+  =/  fresh  (post-form core 'cancel-work' (cat 3 key (work-query -:(show core) 0)))
+  ;:  weld
+    (expect-eq !>([%running 1]) !>([execution.job attempt.job]))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old reason.receipt.old]))
+    (expect-eq !>(~) !>((cancels cards.old)))
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>(~[(request-wire %question %q1 1)]) !>((cancels cards.fresh)))
+  ==
+::
+++  test-change-retry-form
+  ^-  tang
+  =/  failed  +:(on-arvo:pending-card-plan (request-wire %change %plan 1) (finished 503 ~ 'down'))
+  =/  page  -:(send failed owner %'GET' '/apps/seer/inbox' ~ ~)
+  =/  fields  (cat 3 'change-id=plan' (work-query page 0))
+  =/  fresh  (post-form failed 'retry-change' fields)
+  =/  running  (do failed [%retry-change %plan])
+  =/  again  +:(on-arvo:running (request-wire %change %plan 2) (finished 503 ~ 'down'))
+  =/  old  (post-form again 'retry-change' fields)
+  ;:  weld
+    (expect-eq !>(%ok) !>(status.receipt.fresh))
+    (expect-eq !>(%.y) !>(?=(^ (request-on cards.fresh (request-wire %change %plan 2)))))
+    (expect-eq !>([%conflict %stale-form]) !>([status.receipt.old reason.receipt.old]))
+    (expect-eq !>(~) !>((requests cards.old)))
+    (expect-eq !>(changes:(peek-ai again)) !>(changes:(peek-ai core.old)))
+  ==
+::
 ++  test-delete-forms-refuse-replacements
   ^-  tang
   =/  core  navigation
@@ -6295,7 +6481,8 @@
     =/  sent  (do core [%ask-card %q1 ~zod %s1 %c1 mode profile 'Explain' ~ 65.536 32.768])
     =/  failed  +:(on-arvo:sent (request-wire %question %q1 1) (finished 429 ~ 'slow down'))
     =/  changed  (do failed [%edit-item ~zod %s1 %c1 'Changed' *perm-config 'new' 'text'])
-    (post-form changed 'retry-card-question' 'return=review&owner=~zod&stack=s1&question-id=q1')
+    =/  fields  (cat 3 'return=review&owner=~zod&stack=s1&question-id=q1' (work-query -:(show failed) 0))
+    (post-form changed 'retry-card-question' fields)
   =/  edit  (retry %edit)
   =/  ask  (retry %ask)
   =/  question  (~(got by questions:(peek-ai core.ask)) %q1)
@@ -6353,9 +6540,11 @@
     ?.  =(-.act action.receipt)  'wrong-action'
     (scot %tas status.receipt)
   =/  discard  (cat 3 'capture=2cap&proposals-digest=' (scot %ux (shax (jam ~))))
+  =/  page  -:(send core owner %'GET' '/apps/seer/stack/~zod/s1' ~ ~)
+  =/  cancel  (cat 3 'work-kind=context&work-owner=~zod&work-scope=root&work-id=1web' (work-query page 0))
   ;:  weld
     (expect-eq !>('ok') !>((post [%rename-context-source web 'New'] 'context-id=1web&label=New')))
-    (expect-eq !>('ok') !>((post [%cancel-work [%context ~zod %root web]] 'work-kind=context&work-owner=~zod&work-scope=root&work-id=1web')))
+    (expect-eq !>('ok') !>((post [%cancel-work [%context ~zod %root web]] cancel)))
     (expect-eq !>('ok') !>((post [%discard-capture cap] discard)))
     (expect-eq !>('ok') !>((post [%reject-change plan] 'change-id=3plan')))
   ==

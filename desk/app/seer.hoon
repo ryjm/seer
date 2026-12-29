@@ -643,7 +643,7 @@
   ++  on-fail   on-fail:def
   --
 ::  cards: list of outgoing moves
-::  form-fence: the revision or digest cited by a conditional form
+::  form-fence: the precondition or query time cited by a form
 ::  htmx-request: whether htmx sent the web request being answered
 ::
 =|  $:  cards=(list card)
@@ -1342,7 +1342,7 @@
     ?~  act
       %+  respond-payload  eyre-id
       (json-status 400 (error-json 'invalid-predictions' 'predictions'))
-    =^  ran  state  (web-command u.act)
+    =^  ran  state  (web-command(form-fence (~(get by fields) 'now-ms')) u.act)
     ?~  ran
       %+  respond-payload  eyre-id
       (json-status 400 (error-json 'invalid-operation' 'operation'))
@@ -1803,6 +1803,14 @@
   =/  operation  (form-got form-fields 'operation-id')
   ?~  epoch  [~ state]
   ?.  ?&(!=('' operation) (bounded-text:ev operation 128))  [~ state]
+  ::  keep the fence present even if an old page omitted the fields
+  =?  form-fence  ?=(?(%cancel-work %retry-card-question %delete-card-question %retry-change) -.act)
+    :-  ~
+    %-  jam
+    :*  (form-got form-fields 'work-incarnation')
+        (form-got form-fields 'work-attempt')
+        (form-got form-fields 'work-execution')
+    ==
   =/  cmd  (make-command u.epoch operation act)
   =.  digest.cmd  (payload-digest form-fence act)
   =^  cards  state  (apply-command(operator-authorized %.y) cmd)
@@ -1929,6 +1937,18 @@
   ?~  ver  %.n
   ?&  present.u.ver
       =(u.form-fence (jam [(scot %ud incarnation.u.ver) (scot %ud content-revision.u.ver)]))
+  ==
+::
+++  work-form-current
+  |=  key=entity-key
+  ^-  ?
+  ?~  form-fence  %.y
+  =/  ver  (~(get by versions.operating.state) key)
+  =/  job  (~(get by jobs.operating.state) key)
+  ?~  ver  %.n
+  ?~  job  %.n
+  ?&  present.u.ver
+      =(u.form-fence (jam [(scot %ud incarnation.u.ver) (scot %ud attempt.u.job) execution.u.job]))
   ==
 ::
 ::  all grades must address the intended card and slot. only a
@@ -3370,8 +3390,29 @@
     =/  keys  (silt (turn live |=([id=@ud ev=review-event] key.ev)))
     ?.  =(keys ~(key by r.act))
       (fail-action %conflict %replay-mismatch)
-    =.  predictions.state  `[head.act artifact.act now.bol r.act]
-    =.  ..emit  (emit (prediction-wait now.bol))
+    ::  older loaders and direct commands have no query time
+    =/  query=(unit @da)
+      ?~  form-fence  `now.bol
+      ::  a safe integer from the loader has at most 16 decimal digits
+      ?:  (gth (met 3 u.form-fence) 16)  ~
+      =/  ms  (rush u.form-fence (bass 10 (plus dit)))
+      ?~  ms  ~
+      ::  use the scry's rounding to the nearest millisecond
+      ?:  (gth u.ms (unm:chrono:userlib now.bol))  ~
+      `(add ~1970.1.1 (div (mul u.ms ~s1) 1.000))
+    ?~  query  (fail-action %invalid %invalid-predictions)
+    =/  at  u.query
+    =/  pred  predictions.state
+    ?:  ?|  (gte now.bol (add at rwkv-max-age))
+            ?&  ?=(^ pred)
+                =(head.act head.u.pred)
+                =(artifact.act artifact.u.pred)
+                (lth at computed-at.u.pred)
+            ==
+        ==
+      (fail-action %conflict %stale-predictions)
+    =.  predictions.state  `[head.act artifact.act at r.act]
+    =.  ..emit  (emit (prediction-wait at))
     =<  abet  update-review
       %import
     ?:  =(who.act our.bol)  (fail-action %invalid %invalid-stack)
@@ -3391,6 +3432,7 @@
     [moves state]
       %cancel-work
     ?.  =(our.bol owner.work.act)  (fail-action %unauthorized %wrong-owner)
+    ?.  (work-form-current work.act)  (fail-action %conflict %stale-form)
     =/  job  (~(get by jobs.operating.state) work.act)
     ?~  job  (fail-action %blocked %work-not-found)
     ::  Captures and proposals await a decision, not a transport.
@@ -3905,6 +3947,7 @@
       (fail-action %blocked %attempt-fenced)
     (block-question question response.act)
       %retry-card-question
+    ?.  (work-form-current [%question our.bol %root id.act])  (fail-action %conflict %stale-form)
     =/  maybe-question  (~(get by questions.state) id.act)
     ?~  maybe-question  [~ state]
     =/  question  u.maybe-question
@@ -3924,6 +3967,7 @@
       +(attempt.question)
     ==
       %delete-card-question
+    ?.  (work-form-current [%question our.bol %root id.act])  (fail-action %conflict %stale-form)
     =/  question  (~(get by questions.state) id.act)
     ?~  question  [~ state]
     =.  questions.state  (~(del by questions.state) id.act)
@@ -4091,6 +4135,7 @@
     =.  changes.state  (~(put by changes.state) id.act request)
     [~ state]
       %retry-change
+    ?.  (work-form-current [%change our.bol %root id.act])  (fail-action %conflict %stale-form)
     =/  maybe-request  (~(get by changes.state) id.act)
     ?~  maybe-request  [~ state]
     =/  request  u.maybe-request
@@ -4766,6 +4811,15 @@
   ?^  error  (block-question question u.error)
   =/  provider  provider.profile.question
   =/  packet  (need (question-packet question))
+  ::  another question may have finished while this one waited
+  =/  reusable
+    ?.  =(%ask mode.question)  ~
+    (find-reusable:memory packet contexts.state evidence.state versions.operating.state learning.state)
+  ?^  reusable
+    =.  question
+      question(status %answered, response text.u.reusable, citations citations.u.reusable, updated-at now.bol)
+    =.  reuse-count.learning.state  +(reuse-count.learning.state)
+    [~ state(questions (~(put by questions.state) id question))]
   =/  attempt  +(attempt.question)
   =.  questions.state
     (~(put by questions.state) id question(status %working, attempt attempt, updated-at now.bol))

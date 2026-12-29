@@ -305,10 +305,11 @@ test("real artifact: verified, predicted, and poked as RWKV.md says", { skip }, 
 
   const fields = Object.fromEntries(new URLSearchParams(posts[0].init.body));
   assert.deepEqual(Object.keys(fields).sort(),
-    ["artifact", "head", "idempotency-epoch", "operation-id", "predictions"]);
+    ["artifact", "head", "idempotency-epoch", "now-ms", "operation-id", "predictions"]);
   assert.equal(fields.artifact, artifactHash);
   assert.equal(fields.head, String(head));
   assert.equal(fields["idempotency-epoch"], "~2026.9.2");
+  assert.equal(fields["now-ms"], String(now_ms));
   assert.equal(fields["operation-id"], `rwkv-${head}-${now_ms}`);
   const predictions = JSON.parse(fields.predictions);
   assert.deepEqual(new Set(predictions.map(key)), cards);
