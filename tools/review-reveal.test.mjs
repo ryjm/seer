@@ -13,7 +13,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
@@ -432,23 +432,27 @@ function chromium() {
 const chromePath = chromium();
 const needsChromium = { skip: chromePath ? false : "no Chromium found" };
 
-// One headless tab, driven over the DevTools protocol. It only loads the
+// One headless browser, driven over the DevTools protocol. It only loads the
 // local pages above, so it runs without the sandbox, which hosts that
 // restrict user namespaces cannot provide. Chromium loads a profile's
 // cookies only once it holds their encryption key, which by default it asks
 // the desktop keyring for (the Keychain on macOS); a keyring that is locked
 // or never answers holds every http request, the first navigation included,
 // so the profile keeps its key itself.
-async function tab(t, exe = chromePath) {
+async function launch(exe, onCleanup) {
   // Chromium puts a Unix socket under TMPDIR. A long absolute name can
   // exceed the socket limit, so resolve "." inside the private profile.
   const profile = await mkdtemp(resolve(tmpdir(), "sr-"));
   let proc, exited, socket;
   let closed = false;
-  t.after(async () => {
+  onCleanup(async () => {
     socket?.close();
-    if (!closed) proc?.kill();
-    await exited;
+    if (proc && !closed) {
+      proc.kill();
+      const forceKill = setTimeout(() => proc.kill("SIGKILL"), CALL_MS);
+      await exited;
+      clearTimeout(forceKill);
+    }
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   proc = spawn(exe.includes("/") ? resolve(exe) : exe, [
@@ -473,11 +477,19 @@ async function tab(t, exe = chromePath) {
     if (!port) await sleep(50);
   }
   if (!port) assert.fail(`Chromium did not open a DevTools port\n${stderr.trim()}`);
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+  const version = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(CALL_MS) });
+  socket = new WebSocket((await version.json()).webSocketDebuggerUrl);
+  await new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error("Chromium did not open a DevTools socket")), CALL_MS);
+    socket.onopen = () => { clearTimeout(timer); done(); };
+    socket.onerror = (error) => { clearTimeout(timer); fail(error); };
+  });
   const pending = new Map();
   let next = 0;
+  socket.onclose = () => {
+    for (const call of pending.values()) call.fail(new Error("Chromium closed the DevTools socket"));
+    pending.clear();
+  };
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     const call = pending.get(message.id);
@@ -487,7 +499,8 @@ async function tab(t, exe = chromePath) {
     else call.done(message.result);
   };
   // a call Chromium does not answer fails the test and names the call
-  const send = (method, params = {}) => new Promise((done, fail) => {
+  return (method, params = {}, sessionId) => new Promise((done, fail) => {
+    if (socket.readyState !== WebSocket.OPEN) return fail(new Error("Chromium closed the DevTools socket"));
     next += 1;
     const id = next;
     const timer = setTimeout(() => {
@@ -497,8 +510,29 @@ async function tab(t, exe = chromePath) {
     }, CALL_MS);
     const settle = (end) => (value) => { clearTimeout(timer); end(value); };
     pending.set(id, { done: settle(done), fail: settle(fail) });
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
+}
+
+let sharedBrowser, closeBrowser;
+after(() => closeBrowser?.());
+
+async function tab(t) {
+  sharedBrowser ??= launch(chromePath, close => { closeBrowser = close; });
+  const cdp = await sharedBrowser;
+  // The context owns storage, cache and workers. The page owns history and emulation.
+  const { browserContextId } = await cdp("Target.createBrowserContext", { disposeOnDetach: true });
+  let targetId;
+  t.after(async () => {
+    try {
+      if (targetId) await cdp("Target.closeTarget", { targetId });
+    } finally {
+      await cdp("Target.disposeBrowserContext", { browserContextId });
+    }
+  });
+  ({ targetId } = await cdp("Target.createTarget", { url: "about:blank", browserContextId }));
+  const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+  const send = (method, params) => cdp(method, params, sessionId);
   const run = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
       expression, awaitPromise: true, returnByValue: true,
@@ -612,11 +646,11 @@ echo "Socket path too long" >&2
 exit 1
 `, { mode: 0o755 });
   await t.test("a failed browser leaves no temporary directory", async (t) => {
-    await assert.rejects(tab(t, exe), /did not open a DevTools port\nSocket path too long/);
+    await assert.rejects(launch(exe, t.after.bind(t)), /did not open a DevTools port\nSocket path too long/);
   });
   const scratch = await readFile(`${exe}.tmp`, "utf8");
   assert.ok(scratch && !existsSync(scratch), "browser scratch directory was removed");
-  await assert.rejects(tab(t, join(dir, "missing")), /ENOENT/);
+  await assert.rejects(launch(join(dir, "missing"), t.after.bind(t)), /ENOENT/);
 });
 
 test("open requires a new, ready document and reports navigation failures", needsChromium, async (t) => {
