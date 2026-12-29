@@ -1696,6 +1696,126 @@
     replayed  applied  copied  gone
   ==
 ::
+++  expect-bad-request
+  |=  [res=simple-payload:http code=@t]
+  ^-  tang
+  ?.  =(400 (status res))  (expect-eq !>(400) !>((status res)))
+  =/  body  (need (de:json:html q:(need data.res)))
+  (expect-eq !>(code) !>((json-text body 'code')))
+::
+++  test-http-ingress-defensive
+  ^-  tang
+  =/  core  ag
+  =/  request
+    |=  [method=method:http url=@t body=(unit octs)]
+    -:(send core owner method url ~ body)
+  =/  nul  (cat 3 '/apps/seer/rw' (lsh [3 1] 'kv'))
+  =/  query  (cat 3 '/apps/seer/operation-result?operation-id=a' (lsh [3 1] 'b'))
+  =/  bad  '/apps/seer/rwkv/bad'
+  =/  extra  '/apps/seer/rwkv/bad/extra'
+  =/  post  '/apps/seer/actions/rwkv-predictions'
+  =/  short=octs  [12 'engine bytes!']
+  =/  put  (put-blob core owner engine-url 'application/wasm' short)
+  =/  st  (saved core)
+  =.  rwkv-blobs.st  (~(put by rwkv-blobs.st) 0x1 [%'application/wasm' +(rwkv-store-cap) 0])
+  =/  full  +:(on-load:ag !>([%4 st]))
+  =/  info  -:(get-blob full owner '/apps/seer/rwkv')
+  ;:  weld
+    (expect-eq !>(404) !>((status (request %'GET' nul ~))))
+    (expect-bad-request (request %'GET' query ~) 'invalid-query')
+    (expect-bad-request -.put 'invalid-body')
+    (expect-eq !>(~) !>(rwkv-blobs:(saved +.put)))
+    (expect-bad-request (request %'DELETE' bad ~) 'invalid-sha256')
+    (expect-bad-request (request %'PUT' bad ~) 'invalid-sha256')
+    (expect-eq !>(405) !>((status (request %'DELETE' extra ~))))
+    (expect-eq !>(405) !>((status (request %'PUT' extra ~))))
+    (expect-eq !>(404) !>((status (request %'POST' extra `short))))
+    (expect-eq !>(404) !>((status (request %'GET' bad ~))))
+    (expect-bad-request (request %'POST' post `short) 'invalid-predictions')
+    (expect-bad-request (request %'POST' post `(as-octs:mimes:html 'head=%')) 'invalid-predictions')
+    (expect-eq !>(200) !>((status info)))
+    %+  expect-eq  !>(n+'0')
+    !>((json-field (need (de:json:html q:(need data.info))) 'remaining'))
+  ==
+::
+++  prediction-row
+  |=  [item=@t ppm=@t]
+  ^-  @t
+  (rap 3 ~['{"owner":"~zod","stack":"s1","item":"' item '","ppm":' ppm '}'])
+::
+++  check-prediction-form
+  |=  $:  core=agent:gall
+          top=@t  artifact=@t  rows=@t
+          expected=(unit (map card-key @rd))
+      ==
+  ^-  tang
+  =/  body
+    %+  rap  3
+    :~  'idempotency-epoch='  (peek-epoch core)  '&operation-id=batch'
+        '&head='  top  '&artifact='  artifact
+        '&predictions='  (crip (en-urlt:html (trip rows)))
+    ==
+  =/  sent  (send core owner %'POST' '/apps/seer/actions/rwkv-predictions' ~ `(as-octs:mimes:html body))
+  ?~  expected  (expect-bad-request -.sent 'invalid-predictions')
+  ?.  =(200 (status -.sent))  (expect-eq !>(200) !>((status -.sent)))
+  =/  stored  (need predictions:(saved +.sent))
+  (expect-eq !>(u.expected) !>(r.stored))
+::
+++  test-rwkv-predictions-form-bounds
+  ^-  tang
+  =/  core  (do rwkv-deck [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (digits (head-of core))
+  =/  artifact  (crip ((x-co:co 64) pinned-artifact))
+  =/  batch  |=(ppm=@t (rap 3 ~['[' (prediction-row 'c1' ppm) ']']))
+  =/  reject  |=(rows=@t (check-prediction-form core top artifact rows ~))
+  =/  row  (prediction-row 'c1' '1')
+  =/  accept
+    |=  [ppm=@t score=@rd]
+    (check-prediction-form core top artifact (batch ppm) `(~(put by *(map card-key @rd)) [~zod %s1 %c1] score))
+  ;:  weld
+    (accept '0' .~0)
+    (accept '1000000' .~1)
+    (reject (batch '1000001'))
+    (reject (batch '12345678901234567890123456789012345678901234567890'))
+    (check-prediction-form core '123456789012345678901' artifact (batch '1') ~)
+    (check-prediction-form core top (cat 3 '0' artifact) (batch '1') ~)
+    (reject (rap 3 ~['[' row ',' row ']']))
+    (reject '[')
+    (reject row)
+  ==
+::
+++  test-rwkv-predictions-seeded-property
+  ^-  tang
+  =/  core  (rwkv-answered rwkv-deck ~[%c2])
+  =.  core  (do core [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (digits (head-of core))
+  =/  artifact  (crip ((x-co:co 64) pinned-artifact))
+  =/  score  |=(ppm=@ud (div:rd (sun:rd ppm) (sun:rd 1.000.000)))
+  =/  rng  ~(. og 0x7101)
+  =/  left  120
+  |-
+  ?:  =(0 left)  ~
+  =^  a  rng  (rads:rng 1.000.001)
+  =^  b  rng  (rads:rng 1.000.001)
+  =^  kind  rng  (rads:rng 10)
+  =/  ppm  (digits b)
+  =/  value=@t
+    ?+  kind  ppm
+      %0  (digits (add 1.000.001 b))
+      %1  (rap 3 ~['"' ppm '"'])
+      %2  (cat 3 ppm '.5')
+      %3  (cat 3 '12345678' ppm)
+    ==
+  =/  first  (prediction-row 'c1' (digits a))
+  =/  second  (prediction-row ?:(=(4 kind) 'c1' 'c2') value)
+  =/  rows  (rap 3 ~['[' first ',' second ?:(=(5 kind) '' ']')])
+  =/  expected=(unit (map card-key @rd))
+    ?:  (lth kind 6)  ~
+    `(malt `(list [card-key @rd])`~[[[~zod %s1 %c1] (score a)] [[~zod %s1 %c2] (score b)]])
+  =/  errors  (check-prediction-form core top artifact rows expected)
+  ?^  errors  [leaf+"Batch {<left>} {<kind>}" errors]
+  $(left (dec left))
+::
 ::  +post-predictions: deliver the loader's batch at .now, omitting
 ::  the query time only for an old loader
 ::

@@ -28,6 +28,33 @@
 ++  test-plain  (unchanged 'Just text. 🌲')
 ++  test-recovery
   (check '{{c1::unfinished {{c3::ok}}' "\7b\7bc1::unfinished [...]" "\7b\7bc1::unfinished ok")
+++  test-cloze-seeded-property
+  ^-  tang
+  =/  tokens=(list tape)  ~["\7b\7b" "\7d\7d" "c" "0" "1" "9" "::" ":" "a" " " "東京" "🌲"]
+  =/  size  (lent tokens)
+  =/  rng  ~(. og 0x7102)
+  =/  left  400
+  |-
+  ?:  =(0 left)  ~
+  =^  length  rng  (rads:rng 32)
+  =|  src=tape
+  |-
+  ?.  =(0 length)
+    =^  at  rng  (rads:rng size)
+    $(length (dec length), src (weld (snag at tokens) src))
+  =/  raw  (crip src)
+  =/  got  (parse:cloze raw)
+  ?.  |(found.got &(=(prompt.got src) =(filled.got src)))
+    (expect-eq !>([%.n src src]) !>(got))
+  =^  index  rng  (rads:rng 1.000)
+  =^  a  rng  (rads:rng 1.000)
+  =^  h  rng  (rads:rng 1.000)
+  =/  answer  "東京{(trip (digits:sim a))}"
+  =/  hint  "🌲{(trip (digits:sim h))}"
+  =/  valid  (crip "\7b\7bc{(trip (digits:sim index))}::{answer}::{hint}\7d\7d")
+  =/  errors  (check valid "[{hint}]" answer)
+  ?^  errors  errors
+  ^$(left (dec left))
 ++  make
   |=  front=@t
   =/  parent  (do:sim ag:sim [%new-stack %s1 'Stack' ~])
