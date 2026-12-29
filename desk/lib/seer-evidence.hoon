@@ -535,6 +535,39 @@
   ?>  ?=(%o -.projection)
   !=(`[%s 'limit-exceeded'] (~(get by p.projection) 'blocked_reason'))
 ::
+::  With egress allowed for every entry, each trial changes only its
+::  entry in the prompt and projection, plus the projection's complete
+::  flag. Measure the embedded prompt after JSON escaping too. Strict
+::  projection growth covers the byte saved by changing false to true.
+::
+++  full-trials-fit
+  |=  [packet=context-packet initial=(list packet-entry) sources=(map @tas context-source) store=evidence-state]
+  ^-  ?
+  ?^  (packet-egress-error packet sources store)  %.n
+  =/  cost
+    |=  entry=packet-entry
+    ^-  [plain=@ud projected=@ud]
+    =/  plain  (en:json:html (entry-json entry store %.y))
+    =/  outer  (en:json:html (entry-json entry store %.n))
+    [(met 3 plain) (add (met 3 outer) (met 3 (en:json:html [%s plain])))]
+  =/  rest  entries.packet
+  =/  left  max-bytes.request.packet
+  |-
+  ?~  rest  (packet-fits packet sources store)
+  ?>  ?=(^ initial)
+  ?:  =(i.rest i.initial)  $(rest t.rest, initial t.initial)
+  =/  entry  i.rest
+  =/  size  (sub end.entry start.entry)
+  ::  Keep speculative serialization bounded even for overlapping ranges.
+  ?:  (gth size (min left excerpt-bytes.request.packet))  %.n
+  =/  text  (need (body (need snapshot.entry) store))
+  ?.  (exact-excerpt text start.entry end.entry)  %.n
+  =/  omitted  (cost i.initial)
+  =/  full  (cost entry)
+  ?:  (lth plain.full plain.omitted)  %.n
+  ?.  (gth projected.full projected.omitted)  %.n
+  $(rest t.rest, initial t.initial, left (sub left size))
+::
 ++  build-packet
   |=  $:  our=@p
           now=@da
@@ -621,6 +654,11 @@
     (store-packet our now packet(blocked blocker) sources store)
   ?.  (packet-fits packet sources store)
     (store-packet our now packet(blocked `%budget-exhausted) sources store)
+  ?:  ?&  ?=([* ^] entries)
+          !=(entries initial)
+          (full-trials-fit packet(entries entries) initial sources store)
+      ==
+    (store-packet our now packet(entries entries) sources store)
   =/  before=(list packet-entry)  ~
   =/  remaining  entries
   =/  pending  initial
