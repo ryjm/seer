@@ -34,6 +34,54 @@
       ==
   ==
 ::
+++  test-destination-seeded-property
+  ^-  tang
+  =/  bad=(list @t)
+    :~  'ftp://example.com'  'data:text/plain,example'
+        'file:///tmp'  'javascript:alert(1)'  'https:/example.com'
+        'https://LOCALHOST'  'https://LocalHost.example'  'https://a.LoCaL'
+        'https://db.internal'  'https://127.0.0.1'  'https://127.1'
+        'https://10.1.2.3'  'https://172.16.0.1'  'https://192.168.0.1'
+        'https://169.254.1.1'  'https://0.0.0.0'  'https://0177.0.0.1'
+        'https://0x7F.0.0.1'  'https://127.0X1'  'https://2130706433'
+        'https://[::1]'  'https://[::ffff:127.0.0.1]'  'https://[fe80::1]'
+        'https://[fc00::1]'  'https://[example.com'  'https://example.com]'
+        'https://user:pass@example.com'  'https://example.com\5cfoo'
+        'https://'  'https://:443'  'https://a..com'  'https://example.com:'
+        'https://example.com:0'  'https://example.com:65536'  'https://example.com:x'
+        'https://example.com/a\00b'  'https://example.com/?a\0db'
+        'https://example.com/\0a'  'https://example.com/\09'  'https://example.com/\7f'
+        'https://example.com/\5c'  'https://example.com/\01'
+        (cat 3 'https://example.com/' (rep 3 (reap 4.096 'a')))
+    ==
+  =/  rng  ~(. og 0x7301)
+  =/  left  (mul 4 (lent bad))
+  |-
+  ?:  =(0 left)  ~
+  =^  n  rng  (rads:rng 10.000)
+  =/  digits  (crip (a-co:co n))
+  =/  suffix  (cat 3 ?:(=(0 (mod n 2)) '/p/' '?q=') digits)
+  =/  url  (cat 3 (snag (mod left (lent bad)) bad) suffix)
+  =/  host  (cat 3 digits '.example.com')
+  =/  port=(unit @ud)  ?:(=(0 (mod left 2)) ~ `443)
+  =/  path  (rap 3 '//' digits '.ExAmPle.COM' ?~(port '' ':443') suffix ~)
+  =/  good  (cat 3 'https:' path)
+  =/  result
+    %-  mule
+    |.
+    =/  loc  (header:net ~[['LoCaTiOn' path]] 'location')
+    =/  next  (resolve-redirect:net 'https://base.example/' (fall loc ''))
+    =/  redirect  (resolve-redirect:net good url)
+    ?&  ?=(^ (destination-error:net url))
+        ?~(redirect %.y ?=(^ (destination-error:net u.redirect)))
+        =(`good next)
+        =(~ (destination-error:net good))
+        =(`[%.y host port] (parse-target:net good))
+    ==
+  ?:  ?=(%| -.result)  [leaf+"Destination crash at {<left>}" p.result]
+  ?.  p.result  [leaf+"Destination mismatch at {<left>}: {<url good>}" ~]
+  $(left (dec left))
+::
 ++  test-destination-policy
   ^-  tang
   ;:  weld

@@ -5,6 +5,93 @@
 /+  *test, oa=seer-oauth, net=seer-net
 |%
 ++  fixed-now  ~2026.9.2
+++  test-oauth-seeded-property
+  ^-  tang
+  =/  invalid=(list json)
+    :~  ~  b+%.n  n+'-1'  n+'0'  n+'999999999999999999999999999999'
+        a+~[a+~[s+'nested']]  (pairs:enjs:format ~[['token' s+'nested']])
+        s+''  s+'a\00b'  s+'a\0db'  s+'a\0ab'  s+'a\7fb'
+    ==
+  =/  raw=(list @t)
+    :~  ''  '\ff\fe'  'null'  '[]'  '{"access_token":'  '{"user_code":"a"}'
+        '{"device_auth_id":"d"}'  '{"authorization_code":"x"'  '{"error":"denied"}'
+    ==
+  =/  rng  ~(. og 0x7302)
+  =/  left  180
+  |-
+  ?:  =(0 left)  ~
+  =^  n  rng  (rads:rng 1.000)
+  =/  provider=ai-provider  ?:(=(0 (mod n 2)) %claude %codex)
+  =/  token  (cat 3 'token-' (crip (a-co:co n)))
+  ::  Cycle through every mutation, varying the surrounding valid fields.
+  =/  row  (div (dec left) 6)
+  =/  bad  (snag (mod row (lent invalid)) invalid)
+  =/  result
+    %-  mule
+    |.
+    =/  kind  (mod left 6)
+    ?:  =(0 kind)
+      =/  body  (snag (mod row (lent raw)) raw)
+      ?&  =(~ (parse-usercode:oa body))
+          =(~ (parse-token-response:oa provider fixed-now body))
+          !=(%code -:(parse-poll:oa 200 body))
+          =([%failed %unreachable] (parse-poll:oa 503 body))
+      ==
+    ?:  =(1 kind)
+      =/  body  (en:json:html (pairs:enjs:format ~[['access_token' bad] ['refresh_token' s+token]]))
+      ?&  =(~ (parse-token-response:oa provider fixed-now body))
+          =(~ (parse-pasted:oa provider fixed-now body))
+      ==
+    ?:  =(2 kind)
+      =/  device  (lth row (lent invalid))
+      =/  code  |(device =(bad s+''))
+      =/  body
+        %-  en:json:html
+        %-  pairs:enjs:format
+        :~  ['device_auth_id' ?:(device bad s+token)]
+            ['user_code' ?:(device s+token bad)]
+            ['authorization_code' ?:(code bad s+token)]
+            ['code_verifier' ?:(code s+token bad)]
+        ==
+      =/  expected  ?:(&(code =(bad ~)) [%pending ~] [%failed %invalid-login-challenge])
+      ?&  =(~ (parse-usercode:oa body))
+          =(expected (parse-poll:oa 200 body))
+      ==
+    ?:  =(3 kind)
+      =/  body
+        %-  en:json:html
+        %-  pairs:enjs:format
+        :~  ['access_token' s+token]  ['refresh_token' s+'r']
+            ['expires_in' (numb:enjs:format n)]
+        ==
+      =/  expiry  (add fixed-now (mul n ~s1))
+      ?&  =(`[token 'r' `expiry '' '' ''] (parse-token-response:oa provider fixed-now body))
+          =(`[%oauth token 'r' ~ '' '' ''] (parse-pasted:oa provider fixed-now body))
+      ==
+    ?:  =(4 kind)
+      =/  body
+        %-  en:json:html
+        (pairs:enjs:format ~[['device_auth_id' s+token] ['user_code' s+'A'] ['interval' bad]])
+      =/  interval  ?:(=(bad n+'0') 2 ?:(=(bad n+'999999999999999999999999999999') 60 5))
+      =/  claims  (pairs:enjs:format ~[['exp' bad]])
+      ?&  =(`[token 'A' interval] (parse-usercode:oa body))
+          =(?:(=(bad n+'0') `~1970.1.1 ~) (jwt-expiry:oa (jwt claims)))
+      ==
+    =/  body
+      %-  en:json:html
+      %-  pairs:enjs:format
+      :~  ['device_auth_id' s+token]  ['user_code' s+'AB-CD']
+          ['interval' (numb:enjs:format n)]
+          ['authorization_code' s+token]  ['code_verifier' s+'v']
+      ==
+    ?&  =(`[token 'AB-CD' (max 2 (min 60 n))] (parse-usercode:oa body))
+        =([%code token 'v'] (parse-poll:oa 200 body))
+        =([%failed %denied] (parse-poll:oa 403 (cat 3 token ' denied')))
+    ==
+  ?:  ?=(%| -.result)  [leaf+"OAuth crash at {<left>}" p.result]
+  ?.  p.result  [leaf+"OAuth mismatch at {<left n>}" ~]
+  $(left (dec left))
+::
 ::  +jwt: an unsigned compact token whose payload is the given claims
 ::
 ++  jwt
