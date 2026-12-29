@@ -3153,12 +3153,14 @@
 ::
 ++  test-receipt-limit-settles-account-requests
   ^-  tang
-  =/  core  (do ag [%request-login %login-codex %codex])
+  =/  core  (do (when ag (sub fixed-now ~s5)) [%request-login %login-codex %codex])
   =.  core
     +:(on-arvo:core (login-wire %login-codex %usercode 1) (finished 200 ~ '{"device_auth_id":"dev-1","user_code":"ABCD-EFGH","interval":5}'))
-  =.  core  +:(on-arvo:core (poll-wire %login-codex 1) wake)
+  =.  core  (when core fixed-now)
+  =^  polling  core  (on-arvo:core (poll-wire %login-codex 1) wake)
+  =/  poll  (need (wire-headed polling %seer-login))
   =.  core
-    +:(on-arvo:core (login-wire %login-codex %poll 1) (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
+    +:(on-arvo:core poll (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
   =.  core  (do core [%import-account %claude %oauth 'old-access' 'old-refresh' 'acct' `(add fixed-now ~m3) 'user:inference'])
   =/  st  (saved core)
   =.  core  (load-state st(receipt-count.operating 4.095))
@@ -4033,6 +4035,35 @@
     (expect-eq !>(%.n) !>(renewing.after))
   ==
 ::
+++  test-renewal-keeps-rotation-through-cooldown
+  ^-  tang
+  =/  soon  (add fixed-now ~m3)
+  =/  start  (do ag [%import-account %claude %oauth 'old' 'first' 'acct' `soon ''])
+  =/  check
+    |=  [at=@da body=@t expected=@t error=@t]
+    ^-  tang
+    =/  core  (when start at)
+    =^  moves  core  (on-arvo:core /seer-renew/claude/1 (finished 200 ~ body))
+    =/  slot  (~(got by accounts:(saved core)) %claude)
+    =/  due  (add at renewal-cooldown:oa)
+    =.  core  (when core due)
+    =^  retried  core  (on-arvo:core /seer-renew-cooldown/claude/1 wake)
+    =/  request  (need (request-on retried /seer-renew/claude/2))
+    =/  stale  +:(on-arvo:core /seer-renew/claude/1 (finished 200 ~ claude-token-body))
+    ;:  weld
+      (expect-eq !>(['old' `soon error]) !>([access.slot expires.slot error.renewal.slot]))
+      (expect-eq !>(~) !>((requests moves)))
+      (expect-eq !>(`due) !>((wait-on moves /seer-renew-cooldown/claude/1)))
+      (expect-eq !>(`expected) !>((get-string:net (body-json request) 'refresh_token')))
+      (expect-eq !>((saved core)) !>((saved stale)))
+    ==
+  ;:  weld
+    (check (add fixed-now renewal-window:oa) claude-token-body 'sk-ant-ort01-refresh' 'renewal-timeout')
+    (check fixed-now '{"access_token":"new","refresh_token":"second","expires_in":300}' 'second' 'renewal-failed')
+    (check fixed-now '{"access_token":"new","expires_in":10}' 'first' 'renewal-failed')
+    (check fixed-now '{"refresh_token":"invalid"}' 'first' 'renewal-failed')
+  ==
+::
 ++  test-renewal-cooldown-wake
   ^-  tang
   =/  soon  (add fixed-now ~m3)
@@ -4580,6 +4611,35 @@
     ==
   (weld (check core:connected-question %question %q1) (check pending-card-plan %change %plan))
 ::
+++  test-provider-transport-uncertainty-survives-retry
+  ^-  tang
+  =/  check
+    |=  [core=agent:gall kind=?(%question %change) id=@tas reply=sign-arvo reason=@tas]
+    ^-  tang
+    =.  core  +:(on-arvo:core (request-wire kind id 1) reply)
+    =/  job  (need (peek-work core kind %root id))
+    =/  retry=action  ?:(=(%question kind) [%retry-card-question id] [%retry-change id])
+    =.  core  (do core retry)
+    =/  next  (need (peek-work core kind %root id))
+    =/  receipts
+      %+  skim  ~(val by receipts.operating:(saved core))
+      |=  r=operation-receipt
+      ?&(=(`[kind ~zod %root id] work.r) =(reason reason.r))
+    =/  receipt  (snag 0 receipts)
+    ;:  weld
+      (expect-eq !>([%failed %unknown `reason]) !>([execution effect stop-reason]:job))
+      (expect-eq !>([%outcome-unknown %unknown `1]) !>([status effect attempt]:receipt))
+      (expect-eq !>([%running %none 2 ~]) !>([execution effect attempt stop-reason]:next))
+    ==
+  =/  question  core:connected-question
+  =/  change  pending-card-plan
+  ;:  weld
+    (check question %question %q1 (finished 504 ~ '') %provider-unavailable)
+    (check change %change %plan (finished 502 ~ '') %provider-unavailable)
+    (check question %question %q1 cancelled %unreachable)
+    (check change %change %plan (finished 200 ~ (crip (reap 262.145 'x'))) %output-limit)
+  ==
+::
 ::  A deadline on running work is an unknown outcome: the provider may
 ::  have executed, so the record says so and the request is cancelled.
 ::
@@ -4729,7 +4789,7 @@
     (expect-eq !>(%working) !>(status.still-working))
     (expect-eq !>(%failed) !>(status.question))
     (expect-eq !>('output-limit') !>(response.question))
-    (expect-eq !>(%failed) !>(execution.job))
+    (expect-eq !>([%failed %unknown `%output-limit]) !>([execution effect stop-reason]:job))
     (expect-eq !>(%.y) !>((cancel-on cards (request-wire %question %q1 1))))
   ==
 ::
@@ -4769,6 +4829,7 @@
     (padded ~[['data' a+~[(pairs:enjs:format ~[['id' s+'gpt-5-mini'] ['display_name' s+'GPT-5 mini']])]]] 1.100.000)
   ;:  weld
     (expect-eq !>([%failed 'output-limit']) !>([status response]:question))
+    (expect-eq !>(%unknown) !>(effect:(need (peek-work core %question %root %q1))))
     (expect-eq !>(%failed) !>(status.login))
     (expect-eq !>('') !>(user-code.login))
     (expect-eq !>(`(add fixed-now ~m3)) !>(expires.account))
@@ -4975,27 +5036,35 @@
   =^  challenged  core
     (on-arvo:core (login-wire %login-codex %usercode 1) (finished 200 ~ '{"device_auth_id":"dev-1","user_code":"ABCD-EFGH","interval":5}'))
   =/  challenge  (~(got by (peek-logins core)) %login-codex)
+  =.  core  (when core (add fixed-now ~s5))
   =^  polled  core  (on-arvo:core (poll-wire %login-codex 1) wake)
-  =/  poll  (need (request-on polled (login-wire %login-codex %poll 1)))
+  =/  first  (need (wire-headed polled %seer-login))
+  =/  poll  (need (request-on polled first))
   =^  duplicate  core  (on-arvo:core (poll-wire %login-codex 1) wake)
-  =^  pending  core  (on-arvo:core (login-wire %login-codex %poll 1) (finished 202 ~ '{"status":"pending"}'))
+  =^  pending  core  (on-arvo:core first (finished 202 ~ '{"status":"pending"}'))
+  =/  early  (on-arvo:core (poll-wire %login-codex 1) wake)
+  =.  core  (when core (add fixed-now ~s10))
   =^  polled-again  core  (on-arvo:core (poll-wire %login-codex 1) wake)
+  =/  second  (need (wire-headed polled-again %seer-login))
+  =/  active  (saved core)
+  =/  stale  (on-arvo:core first (finished 202 ~ ''))
   =/  challenges  %*(. read-query kind %login, status `%challenge)
   =/  pending-page  (peek-read core challenges)
   =/  prior  operating:(saved core)
   =/  rejected
-    (on-arvo:core (login-wire %login-codex %poll 1) (finished 200 ~ '{"authorization_code":"","code_verifier":"ver-1"}'))
+    (on-arvo:core second (finished 200 ~ '{"authorization_code":"","code_verifier":"ver-1"}'))
   =/  failed  (~(got by (peek-logins +.rejected)) %login-codex)
   =^  coded  core
-    (on-arvo:core (login-wire %login-codex %poll 1) (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
+    (on-arvo:core second (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
   =/  exchanging  (~(got by (peek-logins core)) %login-codex)
   =/  resumed  (peek-read core challenges(since `(json-text pending-page 'watermark')))
   =/  working-page  (peek-read core challenges(status `%working))
   ::  Before the poll transition was tracked, the saved login had
   ::  advanced to exchange but the operating record still held challenge.
+  ::  Index repair leaves the job's earlier update time intact.
   =/  current  (saved core)
   =/  stored  (~(got by logins.current) %login-codex)
-  =/  restored  (on-load:ag !>([%3 current(operating prior)]))
+  =/  restored  (on-load:core !>([%3 current(operating prior)]))
   =/  resumed-old  (peek-read +.restored challenges(since `(json-text pending-page 'watermark')))
   =/  working-old  (peek-read +.restored challenges(status `%working))
   =/  repaired  (saved +.restored)
@@ -5027,8 +5096,11 @@
     (expect-eq !>(`'dev-1') !>((get-string:net (body-json poll) 'device_auth_id')))
     (expect-eq !>(`'ABCD-EFGH') !>((get-string:net (body-json poll) 'user_code')))
     (expect-eq !>(0) !>((lent (requests duplicate))))
-    (expect-eq !>(`(add fixed-now ~s5)) !>((wait-on pending (poll-wire %login-codex 1))))
-    (expect-eq !>(%.y) !>(?=(^ (request-on polled-again (login-wire %login-codex %poll 1)))))
+    (expect-eq !>(`(add fixed-now ~s10)) !>((wait-on pending (poll-wire %login-codex 1))))
+    (expect-eq !>(~) !>((requests -.early)))
+    (expect-eq !>(%.n) !>(=(first second)))
+    (expect-eq !>(~) !>((waits -.stale)))
+    (expect-eq !>(active) !>((saved +.stale)))
     (expect-eq !>(0) !>((lent (requests -.rejected))))
     (expect-eq !>([%failed 'invalid-login-challenge']) !>([status.failed message.failed]))
     (expect-eq !>(%working) !>(status.exchanging))
@@ -5039,7 +5111,7 @@
     (expect-eq !>('ok') !>((json-text resumed-old 'status')))
     (expect-eq !>(1) !>((lent (json-rows working-old 'logins'))))
     (expect-eq !>((passes -:on-init:ag)) !>((passes -.restored)))
-    (expect-eq !>(%.y) !>(=(current repaired)))
+    (expect-eq !>(%.y) !>(=(current(jobs.operating jobs.prior) repaired)))
     (expect-eq !>(%.y) !>(=(repaired (saved (load-state repaired)))))
     (expect-eq !>('') !>(verifier.exchanging))
     (expect-eq !>(%.y) !>(?&(=('' device-id.stored) =('' verifier.stored))))
@@ -5068,6 +5140,36 @@
     (expect-eq !>(%.y) !>((lien (form-values signed-out-page "provider") |=(p=@t =('codex' p)))))
   ==
 ::
+++  test-reload-recovers-missed-device-poll
+  ^-  tang
+  =/  core  (do ag [%request-login %login-codex %codex])
+  =.  core
+    +:(on-arvo:core (login-wire %login-codex %usercode 1) (finished 200 ~ '{"device_auth_id":"dev","user_code":"ABCD","interval":5}'))
+  =/  early  (on-load:ag on-save:core)
+  =/  due  (when ag (add fixed-now ~s6))
+  =^  moves  due  (on-load:due on-save:core)
+  =/  poll  (need (wire-headed moves %seer-login))
+  =/  repeated  (on-load:due on-save:due)
+  =/  delayed  (on-arvo:due (poll-wire %login-codex 1) wake)
+  =/  st  (saved due)
+  =/  req  (~(got by logins.st) %login-codex)
+  =/  old  st(logins (~(put by logins.st) %login-codex req(inflight `%poll)))
+  =/  legacy  +:(on-load:due !>([%4 old]))
+  =/  resumed  (on-arvo:legacy (login-wire %login-codex %poll 1) (finished 202 ~ ''))
+  =^  pending  due  (on-arvo:due poll (finished 202 ~ ''))
+  =/  waiting  (on-load:due on-save:due)
+  =/  late  (when ag (add fixed-now login-window:oa))
+  =/  expired  (on-load:late on-save:core)
+  ;:  weld
+    (expect-eq !>(~) !>((requests -.early)))
+    (expect-eq !>(1) !>((lent (requests moves))))
+    (expect-eq !>(codex-poll-url:oa) !>(url:(need (request-on moves poll))))
+    (expect-eq !>(~) !>((requests :(weld -.repeated -.delayed -.waiting -.expired))))
+    (expect-eq !>(`(add fixed-now ~s11)) !>((wait-on pending (poll-wire %login-codex 1))))
+    (expect-eq !>((waits pending)) !>((waits -.resumed)))
+    (expect-eq !>(%failed) !>(status:(~(got by (peek-logins +.expired)) %login-codex)))
+  ==
+::
 ::  A device challenge dies at its deadline; a late poll answer cannot
 ::  revive it, and a retry starts a new attempt. Only a request that is
 ::  actually in flight is cancelled: iris rejects any other cancel.
@@ -5078,12 +5180,14 @@
   =.  core  (do core [%request-login %login-codex %codex])
   =^  ignored  core
     (on-arvo:core (login-wire %login-codex %usercode 1) (finished 200 ~ '{"device_auth_id":"dev-1","user_code":"ABCD-EFGH","interval":5}'))
+  =.  core  (when core (add fixed-now ~s5))
   =^  polling  core  (on-arvo:core (poll-wire %login-codex 1) wake)
+  =/  poll  (need (wire-headed polling %seer-login))
   =^  expired-cards  core
     (on-arvo:(when core (add fixed-now login-window:oa)) (deadline-wire %login %login-codex 1) wake)
   =/  expired  (~(got by (peek-logins core)) %login-codex)
   =^  late  core
-    (on-arvo:core (login-wire %login-codex %poll 1) (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
+    (on-arvo:core poll (finished 200 ~ '{"authorization_code":"code-1","code_verifier":"ver-1"}'))
   =/  still-expired  (~(got by (peek-logins core)) %login-codex)
   =^  retried  core  (run core [%retry-login %login-codex])
   =/  again  (~(got by (peek-logins core)) %login-codex)
@@ -5095,8 +5199,7 @@
     (expect-eq !>('expired') !>(message.expired))
     (expect-eq !>('') !>(user-code.expired))
     (expect-eq !>(~) !>(deadline.expired))
-    (expect-eq !>(%.y) !>(?=(^ (request-on polling (login-wire %login-codex %poll 1)))))
-    (expect-eq !>(~[(login-wire %login-codex %poll 1)]) !>((cancels expired-cards)))
+    (expect-eq !>(~[poll]) !>((cancels expired-cards)))
     (expect-eq !>(~) !>((passes late)))
     (expect-eq !>(%failed) !>(status.still-expired))
     (expect-eq !>(%working) !>(status.again))

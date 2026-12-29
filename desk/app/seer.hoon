@@ -457,6 +457,7 @@
           [%seer-deadline @ @ @ ~]
         (take-deadline:sc (slav %tas i.t.wire) (@tas i.t.t.wire) (slav %ud i.t.t.t.wire))
           [%seer-poll @ @ ~]
+        ?.  ?=([%behn %wake ~] sign-arvo)  [~ state]
         (take-login-poll:sc (@tas i.t.wire) (slav %ud i.t.t.wire))
           [%seer-renew-deadline @ @ ~]
         =/  provider  ((soft ai-provider) (slav %tas i.t.wire))
@@ -2755,13 +2756,24 @@
   =.  questions.state  (~(put by questions.state) id.question question)
   (record-usage [%question our.bol %root id.question] usage citations.question bytes)
 ::
+::  A gateway failure can stand for a lost reply. Keep the original
+::  public reason while distinguishing it from an ordinary 503.
+++  provider-failure
+  |=  reason=@tas
+  ^-  [status=operation-status reason=@tas]
+  ?:  =(%gateway-failure reason)  [%outcome-unknown %provider-unavailable]
+  ?:  ?=(?(%timeout %unreachable %output-limit %outcome-unknown) reason)
+    [%outcome-unknown reason]
+  [%blocked reason]
+::
 ++  block-question
   |=  [question=card-question reason=@tas]
   ^-  (quip card _state)
+  =/  failure  (provider-failure reason)
   =.  question
-    question(status %failed, response reason, updated-at now.bol)
+    question(status %failed, response reason.failure, updated-at now.bol)
   =.  questions.state  (~(put by questions.state) id.question question)
-  (fail-action ?:(=(%timeout reason) %outcome-unknown %blocked) reason)
+  (fail-action failure)
 ::
 ++  prepare-question
   |=  $:  question=card-question
@@ -3487,10 +3499,16 @@
       (fail-action %blocked %attempt-fenced)
     ?.  (account-fields-valid:oa access.act refresh.act '' '')
       (fail-action %invalid %invalid-account)
+    ::  The provider may have retired the previous refresh token even
+    ::  when the access grant arrived too late or expires too soon.
+    =/  late  (gte now.bol deadline.u.active.renewal.u.slot)
+    =?  refresh.u.slot  !=('' refresh.act)  refresh.act
+    ?:  ?|(late ?~(expires.act %.y (lte u.expires.act (add now.bol renewal-margin:oa))))
+      =.  accounts.state  (~(put by accounts.state) provider.act u.slot)
+      $(act [%fail-renewal provider.act serial.act ?:(late %renewal-timeout %renewal-failed) %.n])
     =/  next=provider-account
       %=  u.slot
         access       access.act
-        refresh      ?:(=('' refresh.act) refresh.u.slot refresh.act)
         expires      expires.act
         observed-at  now.bol
         renewal      [~ serial.renewal.u.slot *@da '' %.n]
@@ -4069,11 +4087,12 @@
     =/  request  u.maybe-request
     ?.  ?&(=(%working status.request) =(attempt.act attempt.request))
       (fail-action %blocked %attempt-fenced)
+    =/  failure  (provider-failure response.act)
     =.  status.request      %failed
-    =.  response.request    response.act
+    =.  response.request    reason.failure
     =.  updated-at.request  now.bol
     =.  changes.state  (~(put by changes.state) id.act request)
-    (fail-action ?:(=(%timeout response.act) %outcome-unknown %blocked) response.act)
+    (fail-action failure)
       %apply-change
     =/  maybe-request  (~(get by changes.state) id.act)
     ?~  maybe-request  [~ state]
@@ -4218,7 +4237,7 @@
       ==
     =.  logins.state  (~(put by logins.state) id.act next)
     :_  state
-    ~[(wait-card:net /seer-poll/[id.act]/(scot %ud attempt.req) (add now.bol (mul interval.act ~s1)))]
+    ~[(login-poll-wait next)]
       %submit-login-code
     =/  maybe-login  (~(get by logins.state) id.act)
     ?~  maybe-login  [~ state]
@@ -4504,6 +4523,23 @@
   ^-  wire
   /seer-login/[id]/[step]/(scot %ud attempt)
 ::
+::  The challenge and each pending reply start a new poll interval.
+::  Its start identifies the request on both the Iris wire and cancel.
+++  login-poll-step
+  |=  req=login-request
+  ^-  @tas
+  (cat 3 'poll-' (decimal-text (@ud updated-at.req)))
+::
+++  login-poll-due
+  |=  req=login-request
+  ^-  @da
+  (add updated-at.req (mul (max 2 interval.req) ~s1))
+::
+++  login-poll-wait
+  |=  req=login-request
+  ^-  card
+  (wait-card:net /seer-poll/[id.req]/(scot %ud attempt.req) (login-poll-due req))
+::
 ++  cancel-cards
   |=  [key=entity-key attempt=@ud]
   ^-  (list card)
@@ -4548,6 +4584,7 @@
   ^-  @tas
   ?:  ?|(=(401 status) =(403 status))  %provider-unauthorized
   ?:  =(429 status)  %provider-rate-limited
+  ?:  ?|(=(502 status) =(504 status))  %gateway-failure
   ?:  (gte status 500)  %provider-unavailable
   %provider-error
 ::
@@ -4903,7 +4940,6 @@
     |=  reason=@tas
     ^-  (quip card _state)
     =^  moves  state  (fail-provider key attempt.job reason)
-    =?  state  =(%outcome-unknown reason)  (mark-unknown key reason)
     ?:  ?=(?(%kick %watch-ack) -.sign)  [moves state]
     [[leave moves] state]
   ?-  -.sign
@@ -5390,6 +5426,9 @@
     ?:  ?&(?=(?(%working %challenge) status.req) ?=(^ deadline.req) (gte now.bol u.deadline.req))
       =^  moves  state  (take-deadline %login id.req attempt.req)
       $(logins t.logins, cards (weld cards moves))
+    ?:  ?&(=(%codex provider.req) =(%challenge status.req) ?=(^ deadline.req) ?=(~ inflight.req))
+      =^  moves  state  (take-login-poll id.req attempt.req)
+      $(logins t.logins, cards (weld cards moves))
     ::  Older device polls started the exchange without stamping the
     ::  transition out of challenge. Repair the index, not the request.
     ?.  ?&(=(%codex provider.req) =(%working status.req) =(`%exchange inflight.req))
@@ -5487,6 +5526,8 @@
   ?.  =(attempt attempt.req)  [~ state]
   ?:  ?=(?(%done %failed %pending) status.req)  [~ state]
   ?.  =(`step inflight.req)  [~ state]
+  ::  A saved, already outstanding %poll still uses its original wire.
+  =?  step  =(step (login-poll-step req))  %poll
   ?-    -.res
       %progress
     ?.  (gth bytes-read.res (response-cap %login))  [~ state]
@@ -5522,8 +5563,10 @@
       =/  outcome  (parse-poll:oa status body)
       ?-    -.outcome
           %pending
+        =/  next  req(inflight ~, updated-at now.bol)
+        =.  logins.state  (~(put by logins.state) id next)
         :_  state
-        ~[(wait-card:net /seer-poll/[id]/(scot %ud attempt) (add now.bol (mul (max 2 interval.req) ~s1)))]
+        ~[(login-poll-wait next)]
           %failed
         (system-command [%fail-login id attempt reason.outcome])
           %code
@@ -5566,9 +5609,11 @@
   ?:  ?&(?=(^ deadline.req) (gte now.bol u.deadline.req))
     (system-command [%fail-login id attempt %expired])
   ?^  inflight.req  [~ state]
-  =.  logins.state  (~(put by logins.state) id req(inflight `%poll))
+  ?:  (lth now.bol (login-poll-due req))  [~ state]
+  =/  step  (login-poll-step req)
+  =.  logins.state  (~(put by logins.state) id req(inflight `step))
   :_  state
-  ~[(iris-card:net (login-wire id %poll attempt) (poll-request:oa device-id.req user-code.req))]
+  ~[(iris-card:net (login-wire id step attempt) (poll-request:oa device-id.req user-code.req))]
 ::
 ::  renewal responses
 ::
@@ -5586,19 +5631,18 @@
       %cancel
     (system-command [%fail-renewal provider serial %renewal-failed %.n])
       %finished
+    =/  status  status-code.response-header.res
+    =/  grant
+      ?.  =(200 status)  ~
+      =/  whole  (whole-body (response-cap %login) full-file.res)
+      ?~  whole  ~
+      (parse-token-response:oa provider now.bol u.whole)
+    ?^  grant
+      (system-command [%rotate-account provider serial access.u.grant refresh.u.grant expires.u.grant])
     ?:  (gte now.bol deadline.u.active.renewal.u.slot)
       (system-command [%fail-renewal provider serial %renewal-timeout %.n])
-    =/  status  status-code.response-header.res
-    ?.  =(200 status)
-      =/  terminal  ?|(=(400 status) =(401 status) =(403 status))
-      (system-command [%fail-renewal provider serial ?:(terminal %renewal-terminal %renewal-failed) terminal])
-    =/  whole  (whole-body (response-cap %login) full-file.res)
-    ?~  whole  (system-command [%fail-renewal provider serial %renewal-failed %.n])
-    =/  granted  (parse-token-response:oa provider now.bol u.whole)
-    ?~  granted  (system-command [%fail-renewal provider serial %renewal-failed %.n])
-    ?:  ?~(expires.u.granted %.y (lte u.expires.u.granted (add now.bol renewal-margin:oa)))
-      (system-command [%fail-renewal provider serial %renewal-failed %.n])
-    (system-command [%rotate-account provider serial access.u.granted refresh.u.granted expires.u.granted])
+    =/  terminal  ?|(=(400 status) =(401 status) =(403 status))
+    (system-command [%fail-renewal provider serial ?:(terminal %renewal-terminal %renewal-failed) terminal])
   ==
 ::
 ++  take-renewal-deadline
