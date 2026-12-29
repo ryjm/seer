@@ -3250,6 +3250,8 @@
                  justify-content: space-between;
                  min-width: 0;
                }
+               /* A row with an attach button leaves room below the button. */
+               .context-member:has(> form) { padding-bottom: 1rem; }
                .context-member-path {
                  color: var(--muted);
                  font-family: var(--font-mono);
