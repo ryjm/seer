@@ -2726,7 +2726,7 @@
   =.  question
     question(status %failed, response reason, updated-at now.bol)
   =.  questions.state  (~(put by questions.state) id.question question)
-  (fail-action %blocked reason)
+  (fail-action ?:(=(%timeout reason) %outcome-unknown %blocked) reason)
 ::
 ++  prepare-question
   |=  $:  question=card-question
@@ -3567,6 +3567,9 @@
     ?~  packet  (fail-action %blocked %packet-unavailable)
     =/  error  (artifact-error:memory u.retained provider.profile.request.u.packet contexts.state evidence.state versions.operating.state)
     ?^  error  (fail-action %blocked u.error)
+    =/  mark  (card-fingerprint:memory our.bol stack.draft title.draft front.draft back.draft)
+    =/  live  (fall (~(get by library-index.learning.state) mark) *(set entity-key))
+    ?^  live  (fail-action %blocked %duplicate-live-card)
     =/  decision  (decide-artifact:memory our.bol now.bol u.artifact.draft %approved ~ learning.state)
     ?^  error.decision  (fail-action %blocked u.error.decision)
     =^  add-cards  state  (commit-preview preview)
@@ -3888,14 +3891,12 @@
     ?^  error  (block-question question u.error)
     =/  edit-error  ?:(=(%edit mode.question) (edit-subject-error u.packet) ~)
     ?^  edit-error  (fail-action %conflict u.edit-error)
-    =/  old  (~(get by jobs.operating.state) [%question our.bol %root id.act])
-    =/  next-attempt  ?~(old 1 +(attempt.u.old))
     %:  prepare-question
       question
       selections.request.u.packet
       max-bytes.request.u.packet
       excerpt-bytes.request.u.packet
-      next-attempt
+      +(attempt.question)
     ==
       %delete-card-question
     =/  question  (~(get by questions.state) id.act)
@@ -4003,7 +4004,7 @@
     =.  response.request    response.act
     =.  updated-at.request  now.bol
     =.  changes.state  (~(put by changes.state) id.act request)
-    (fail-action %blocked response.act)
+    (fail-action ?:(=(%timeout response.act) %outcome-unknown %blocked) response.act)
       %apply-change
     =/  maybe-request  (~(get by changes.state) id.act)
     ?~  maybe-request  [~ state]
@@ -5347,8 +5348,7 @@
 ++  expire-provider
   |=  [key=entity-key attempt=@ud]
   ^-  (quip card _state)
-  =^  moves  state  (fail-provider key attempt %timeout)
-  [moves (mark-unknown key %timeout)]
+  (fail-provider key attempt %timeout)
 ::
 ++  take-deadline
   |=  [kind=@tas id=@tas attempt=@ud]

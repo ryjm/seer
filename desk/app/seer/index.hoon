@@ -1655,8 +1655,14 @@
                       form, "Reading " + file.name + "…", "working"
                     );
                     try {
-                      var text = await file.text();
+                      var bytes = await file.arrayBuffer();
                       if (input.files[0] !== file) { return; }
+                      try {
+                        var text = new TextDecoder("utf-8", {fatal: true})
+                          .decode(bytes);
+                      } catch {
+                        throw new Error("Choose a valid UTF-8 text file.");
+                      }
                       if (new TextEncoder().encode(text).length > 131072) {
                         throw new Error(
                           "Choose a text file smaller than 128 KB."

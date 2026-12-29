@@ -4150,6 +4150,25 @@
     (expect-eq !>(~) !>((cancels :(weld reply timer redirect))))
   ==
 ::
+++  test-provider-timeout-receipts
+  ^-  tang
+  =/  check
+    |=  [core=agent:gall kind=?(%question %change) id=@tas]
+    ^-  tang
+    =.  core  (when core (add fixed-now ~m3))
+    =.  core  +:(on-arvo:core (deadline-wire kind id 1) wake)
+    =/  job  (need (peek-work core kind %root id))
+    =/  receipts
+      %+  skim  ~(val by receipts.operating:(saved core))
+      |=  r=operation-receipt
+      ?&(=(`[kind ~zod %root id] work.r) =(%timeout reason.r))
+    =/  receipt  (snag 0 receipts)
+    ;:  weld
+      (expect-eq !>([%outcome-unknown %unknown `1]) !>([status effect attempt]:receipt))
+      (expect-eq !>([effect.receipt `reason.receipt]) !>([effect stop-reason]:job))
+    ==
+  (weld (check core:connected-question %question %q1) (check pending-card-plan %change %plan))
+::
 ::  A deadline on running work is an unknown outcome: the provider may
 ::  have executed, so the record says so and the request is cancelled.
 ::
@@ -4844,6 +4863,42 @@
     (expect-eq !>(~) !>((find (trip verifier.keys) context)))
   ==
 ::
+++  test-retry-before-provider-dispatch
+  ^-  tang
+  =/  failed  +:(on-arvo:core:connected-question (request-wire %question %q1 1) (finished 503 ~ 'down'))
+  =/  previous  (need (peek-work failed %question %root %q1))
+  =/  failures
+    %+  skim  ~(val by receipts.operating:(saved failed))
+    |=(r=operation-receipt =(%fail-card-question action.r))
+  =/  queued  (do (do failed [%clear-account %codex]) [%retry-card-question %q1])
+  =/  profile  (~(got by models:(peek-ai failed)) %codex-test)
+  =/  other  (do failed [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain' ~ 65.536 32.768])
+  =.  other  +:(on-arvo:other (request-wire %question %q2 1) (finished 200 ~ (codex-answer 'Saved' 1 1)))
+  =^  moves  other  (run other [%retry-card-question %q1])
+  =/  check
+    |=  core=agent:gall
+    ^-  tang
+    =/  ai  (peek-ai core)
+    =/  question  (~(got by questions.ai) %q1)
+    =/  packet  (~(got by packets.evidence.ai) (need packet.question))
+    =/  job  (need (peek-work core %question %root %q1))
+    ;:  weld
+      (expect-eq !>(%.n) !>(=(packet.previous packet.job)))
+      (expect-eq !>([packet.question `prompt-digest.packet]) !>([packet packet-digest]:job))
+      (expect-eq !>([2 ~ ~ %.n 0]) !>([attempt deadline stop-reason retryable invocations]:job))
+    ==
+  =/  waiting  (need (peek-work queued %question %root %q1))
+  =/  reused  (need (peek-work other %question %root %q1))
+  ;:  weld
+    (expect-eq !>([%blocked %none]) !>([status effect]:(snag 0 failures)))
+    (check queued)
+    (check other)
+    (expect-eq !>([%queued %context-frozen]) !>([execution checkpoint]:waiting))
+    (expect-eq !>([%succeeded %result-published]) !>([execution checkpoint]:reused))
+    (expect-eq !>('Saved') !>(response:(~(got by questions:(peek-ai other)) %q1)))
+    (expect-eq !>(~) !>((requests moves)))
+  ==
+::
 ::  Exact retained asks avoid a second invocation; changed inputs cannot reuse.
 ::
 ++  test-source-qualified-answer-reuse
@@ -4877,6 +4932,36 @@
     (expect-eq !>(%working) !>(status.fresh))
     (expect-eq !>(1) !>(attempt.fresh))
     (expect-eq !>(%.y) !>(?=(^ (request-on fresh-cards (request-wire %question %q3 1)))))
+  ==
+::
+++  test-archived-question-packet
+  ^-  tang
+  =/  core  core:connected-question
+  =/  profile  (~(got by models:(peek-ai core)) %codex-test)
+  =.  core  (do core [%add-context-source %note [%stack ~zod %s1 ~] %note 'Note' '' 'Evidence'])
+  =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =.  core  (do core [%ask-card %q2 ~zod %s1 %c1 %ask profile 'Explain note' ~[[%note 0 ~ %.y %.y]] 65.536 32.768])
+  =.  core  (do core [%remove-context-source %note])
+  =^  moves  core  (on-arvo:core (request-wire %question %q1 1) (finished 503 ~ 'down'))
+  =/  wire  (request-wire %question %q2 1)
+  =/  answer  (finished 200 ~ (codex-answer 'From the note' 1 1))
+  =/  revoked  (do core [%set-context-egress %note ~])
+  =.  revoked  +:(on-arvo:revoked wire answer)
+  =.  core  +:(on-arvo:core wire answer)
+  =/  question  (~(got by questions:(peek-ai core)) %q2)
+  =/  denied  (~(got by questions:(peek-ai revoked)) %q2)
+  =/  query  [[%stack ~zod %s1 `%c1] 'Explain note' %codex 5 32.768 ['Card' 'front' 'back'] ~]
+  =/  value  (peek-noun core /x/learning/[(scot %uv (jam query))])
+  =/  rows  (json-rows (need ((soft json) value)) 'artifacts')
+  =/  eligibility
+    %+  turn  rows
+    |=(row=json [(json-field row 'unavailable_reason') (json-field row 'eligible')])
+  ;:  weld
+    (expect-eq !>(%.y) !>(?=(^ (request-on moves wire))))
+    (expect-eq !>([%answered 'From the note']) !>([status response]:question))
+    (expect-eq !>(~[[s+'archived' b+%.n]]) !>(eligibility))
+    (expect-eq !>([%failed 'egress-denied']) !>([status response]:denied))
+    (expect-eq !>(~) !>(artifacts.learning:(peek-ai revoked)))
   ==
 ::
 ++  test-purge-preserves-change-outcomes
@@ -5490,6 +5575,8 @@
   ^-  tang
   =/  core  +:(on-arvo:pending-card-plan (request-wire %change %plan 1) (finished 503 ~ 'down'))
   =/  failed  (~(got by changes:(peek-ai core)) %plan)
+  =/  queued  (do (do core [%clear-account %codex]) [%retry-change %plan])
+  =/  waiting  (need (peek-work queued %change %root %plan))
   =^  retry  core  (run core [%retry-change %plan])
   =/  second  (~(got by changes:(peek-ai core)) %plan)
   =^  again  core  (run core [%retry-change %plan])
@@ -5502,6 +5589,7 @@
   =/  limited  (~(got by changes:(peek-ai core)) %plan)
   ;:  weld
     (expect-eq !>([%failed 'provider-unavailable']) !>([status.failed response.failed]))
+    (expect-eq !>([%queued 2 ~ ~ ~ ~]) !>([execution attempt deadline packet packet-digest stop-reason]:waiting))
     (expect-eq !>([%working 2 '']) !>([status.second attempt.second response.second]))
     (expect-eq !>(~[wire]) !>((turn (requests retry) |=([w=path *] w))))
     (expect-eq !>(~) !>((requests again)))
@@ -6152,6 +6240,20 @@
     (expect-eq !>(%ok) !>(status.receipt.fresh))
     (expect-eq !>(%.y) !>((~(has by items:(need (peek-stack core.fresh %s1))) %c1)))
     (expect-eq !>(1) !>(approved:(~(got by captures:(peek-ai core.fresh)) %cap)))
+  ==
+::
+++  test-approval-refuses-new-live-duplicate
+  ^-  tang
+  =/  staged  staged-proposal
+  =/  core  (do core.staged [%new-item ~zod ~zod %s1 %c2 'Card' *perm-config 'front' 'back'])
+  =/  refused  (post-form core 'approve-proposal' (cat 3 'capture=cap&proposal=p1&digest=' (scot %ux digest.staged)))
+  =/  before  (peek-ai core)
+  =/  after  (peek-ai core.refused)
+  ;:  weld
+    (expect-eq !>([%blocked %duplicate-live-card]) !>([status reason]:receipt.refused))
+    (expect-eq !>((peek-stack core %s1)) !>((peek-stack core.refused %s1)))
+    (expect-eq !>(captures.before) !>(captures.after))
+    (expect-eq !>(artifacts.learning.before) !>(artifacts.learning.after))
   ==
 ::
 ++  test-discard-refuses-later-proposals

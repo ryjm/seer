@@ -332,7 +332,7 @@
   ?.  =(our owner.work.request.packet)  [store ~ `%wrong-owner]
   ?.  =(`packet (~(get by packets.evidence) id.packet))
     [store ~ `%packet-mismatch]
-  =/  error  (packet-current-error packet provider.profile.request.packet sources evidence)
+  =/  error  (packet-egress-error:ev packet sources evidence)
   ?^  error  [store ~ error]
   =/  error  (validate-citations:ev packet citations evidence)
   ?^  error  [store ~ error]

@@ -1283,6 +1283,44 @@ test("the ring keeps the selected card clear of a narrow window's fixed bars", n
   assert.deepEqual([await keys("j"), await place()], [["Card 0", "Card 0", ""], [true, true]]);
 });
 
+test("local attachments reject invalid UTF-8 and preserve a literal replacement character", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
+  await browser.open(`${server.origin}${STACK}`);
+  const [invalid, valid] = await browser.run(`(async () => {
+    const form = document.querySelector("[data-context-form]");
+    const kind = form.querySelector("[data-context-type]");
+    kind.value = "file";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+    const input = form.querySelector("[data-context-file]");
+    const status = form.querySelector("[data-context-file-status]");
+    const select = async bytes => {
+      const transfer = new DataTransfer();
+      const file = new File([bytes], "notes.txt");
+      let reading;
+      file.arrayBuffer = () => reading = File.prototype.arrayBuffer.call(file);
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await reading;
+      const data = new FormData(form);
+      return {
+        fields: [data.get("content"), data.get("locator"), data.get("label")],
+        state: status.dataset.state,
+        message: status.textContent,
+      };
+    };
+    form.querySelector("[data-context-file-content]").value = "old";
+    form.querySelector("[data-context-file-locator]").value = "old.txt";
+    return [await select(Uint8Array.of(65, 128, 66)), await select("A\uFFFDB")];
+  })()`);
+  assert.deepEqual(invalid.fields, ["", "", ""]);
+  assert.equal(invalid.state, "error");
+  assert.match(invalid.message, /UTF-8/);
+  assert.deepEqual(valid.fields, ["A\uFFFDB", "notes.txt", "notes.txt"]);
+  assert.equal(valid.state, "ready");
+});
+
 test("clearing a local file discards its bytes and any pending read", needsChromium, async (t) => {
   const server = await ship(t);
   const browser = await tab(t);
@@ -1305,7 +1343,7 @@ test("clearing a local file discards its bytes and any pending read", needsChrom
     };
     let reading;
     const file = new File(["first"], "notes.txt");
-    file.text = () => reading = File.prototype.text.call(file);
+    file.arrayBuffer = () => reading = File.prototype.arrayBuffer.call(file);
     select(file);
     await reading;
     const ready = values();
@@ -1331,7 +1369,7 @@ test("Back restores source fields without a stale local file", needsChromium, as
     const transfer = new DataTransfer();
     const file = new File(["draft"], "notes.txt");
     let reading;
-    file.text = () => reading = File.prototype.text.call(file);
+    file.arrayBuffer = () => reading = File.prototype.arrayBuffer.call(file);
     transfer.items.add(file);
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
