@@ -1,5 +1,5 @@
 /-  *seer
-/+  ev=seer-evidence, effects=seer-effects
+/+  seer, ev=seer-evidence, effects=seer-effects
 |%
 ::  Exact editorial identity, not semantic similarity. Only CRLF and the
 ::  existing serialized front matter are removed; code whitespace survives.
@@ -17,9 +17,8 @@
   =/  out=tape  ~
   |-
   ?~  chars  (crip (flop out))
-  ?:  ?&(=(13 i.chars) ?=(^ t.chars))
-    ?:  =(10 i.t.chars)  $(chars t.chars)
-    $(chars t.chars, out [i.chars out])
+  ?:  ?&(=(13 i.chars) ?=(^ t.chars) =(10 i.t.chars))
+    $(chars t.chars)
   $(chars t.chars, out [i.chars out])
 ::
 ++  card-body
@@ -68,14 +67,12 @@
   ?~  entries  ~
   =/  entry  i.entries
   ?.  (included:ev entry)  $(entries t.entries)
-  =/  source  (~(get by sources) source.entry)
-  ?~  source  `%missing-source
-  ?.  active.u.source  `%archived
-  ?.  =(%ready status.u.source)  `%source-not-ready
-  ?.  =(snapshot.entry snapshot.u.source)  `%stale-snapshot
-  =/  snapshot  (~(get by snapshots.store) (need snapshot.entry))
-  ?~  snapshot  `%purged
-  ?.  =(generation.u.source generation.u.snapshot)  `%stale-generation
+  =/  source  (~(got by sources) source.entry)
+  ?.  active.source  `%archived
+  ?.  =(%ready status.source)  `%source-not-ready
+  ?.  =(snapshot.entry snapshot.source)  `%stale-snapshot
+  =/  snapshot  (~(got by snapshots.store) (need snapshot.entry))
+  ?.  =(generation.source generation.snapshot)  `%stale-generation
   $(entries t.entries)
 ::
 ::  Deliberately omit request identity, attempt, observation time and capture
@@ -340,8 +337,10 @@
   =/  error  (validate-citations:ev packet citations evidence)
   ?^  error  [store ~ error]
   =/  fingerprint=@ux  (shax response)
+  ::  Match the exact input used by +find-reusable. A profile relabel can
+  ::  change that input even when the provider returns identical text.
   =/  signature=@ux
-    (shax (jam [our scope.request.packet kind fingerprint citations (packet-signature packet)]))
+    (shax (jam [our scope.request.packet kind fingerprint citations input-digest.packet]))
   =/  prior  (~(get by signatures.store) signature)
   ?^  prior
     =/  old  (~(get by artifacts.store) u.prior)
@@ -482,16 +481,6 @@
   ?^  (validate-citations:ev packet citations.u.artifact evidence)  ~
   artifact
 ::
-++  citation-json
-  |=  citation=evidence-citation
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['snapshot_ref' s+(scot %ux snapshot.citation)]
-      ['start' (numb:enjs:format start.citation)]
-      ['end' (numb:enjs:format end.citation)]
-      ['quote' s+quote.citation]
-  ==
-::
 ++  artifact-body-json
   |=  artifact=learning-artifact
   ^-  json
@@ -499,7 +488,7 @@
   :~  ['objective' s+objective.artifact]
       ['text' s+text.artifact]
       ['reason' ?~(reason.artifact ~ s+u.reason.artifact)]
-      ['citations' a+(turn citations.artifact citation-json)]
+      ['citations' (citations-json:seer citations.artifact)]
       :-  'draft'
       ?~  draft.artifact  ~
       =/  draft  u.draft.artifact
@@ -689,12 +678,11 @@
 ::
 ++  purge-snapshots
   |=  [ids=(set @ux) evidence=evidence-state store=learning-state]
-  ^-  [evidence=evidence-state store=learning-state cleared=(set @ux)]
+  ^-  [evidence=evidence-state store=learning-state]
   =/  remaining  ~(tap in ids)
-  =/  cleared=(set @ux)  ~
-  =/  changed
+  =.  evidence
     |-
-    ?~  remaining  [evidence cleared]
+    ?~  remaining  evidence
     =/  snapshot  (~(get by snapshots.evidence) i.remaining)
     ?~  snapshot  $(remaining t.remaining)
     ?.  available.u.snapshot  $(remaining t.remaining)
@@ -703,7 +691,6 @@
     =/  text  (~(get by blobs.evidence) blob)
     =.  snapshots.evidence
       (~(put by snapshots.evidence) i.remaining u.snapshot(available %.n))
-    =.  cleared  (~(put in cleared) i.remaining)
     ?:  (gth refs 1)
       =.  blob-refs.evidence  (~(put by blob-refs.evidence) blob (dec refs))
       $(remaining t.remaining)
@@ -712,8 +699,6 @@
     =.  stored-bytes.evidence
       (sub stored-bytes.evidence (min stored-bytes.evidence ?~(text 0 (met 3 u.text))))
     $(remaining t.remaining)
-  =.  evidence  -.changed
-  =.  cleared  +.changed
   ::  Match the requested IDs, including already-purged dependencies, so
   ::  replay also clears any dependent generated text retained elsewhere.
   =/  artifacts  ~(tap by artifacts.store)
@@ -734,7 +719,7 @@
   =.  store  next-store
   =/  packets  ~(tap by packets.evidence)
   |-
-  ?~  packets  [evidence store cleared]
+  ?~  packets  [evidence store]
   =/  packet  q.i.packets
   =/  deps  (packet-snapshots packet)
   ?:  ?=(~ (~(int in deps) ids))  $(packets t.packets)

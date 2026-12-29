@@ -122,6 +122,8 @@
   =/  revoked  (~(put by sources) %note archived(egress ~, policy-revision 2))
   =/  old-id  (need snapshot.source.first)
   =/  old  (~(got by snapshots.store.refreshed) old-id)
+  =/  other  old(scope [%capture %other])
+  =/  moved  store.refreshed(snapshots (~(put by snapshots.store.refreshed) old-id other))
   =/  purged
     store.refreshed(snapshots (~(put by snapshots.store.refreshed) old-id old(available %.n)))
   =/  unavailable  (packet-projection:ev packet.built sources purged 32.768)
@@ -137,6 +139,8 @@
     (expect-eq !>((field original 'canonical_prompt')) !>((field archived-only 'canonical_prompt')))
     (expect-eq !>((field original 'canonical_prompt')) !>((field historical 'canonical_prompt')))
     (expect-eq !>(~) !>((packet-egress-error:ev packet.built sources store.refreshed)))
+    (expect-eq !>(`%out-of-scope) !>((packet-egress-error:ev packet.built(scope.request scope.other) sources store.refreshed)))
+    (expect-eq !>(`%out-of-scope) !>((packet-egress-error:ev packet.built sources moved)))
     (expect-eq !>(`%egress-denied) !>((packet-egress-error:ev packet.built revoked store.refreshed)))
     (expect-eq !>([%s 'purged']) !>((field unavailable 'blocked_reason')))
     (expect-eq !>(~) !>((field unavailable 'canonical_prompt')))
@@ -222,7 +226,8 @@
     (expect-eq !>([0 1 `%budget-omitted]) !>([start end reason]:entry))
     (expect-eq !>([%s 'a']) !>((field row 'text')))
     (expect-eq !>([%n '1']) !>((field row 'included_bytes')))
-    (expect-eq !>((omitted-json:ev 6 0 1)) !>((field row 'omitted_ranges')))
+    %+  expect-eq  !>([%a [%o (my ~[['start' n+'1'] ['end' n+'6']])] ~])
+    !>((field row 'omitted_ranges'))
     (expect-eq !>([2 2 `%budget-omitted]) !>([start end reason]:skipped))
   ==
 ::
@@ -245,8 +250,10 @@
     (expect-eq !>([%s 'budget-exhausted']) !>((field limited 'status')))
     (expect-eq !>([%s 'a']) !>((field limited 'text')))
     (expect-eq !>([%n '1']) !>((field limited 'included_bytes')))
-    (expect-eq !>((range-json:ev 0 1)) !>((field limited 'included_range')))
-    (expect-eq !>((omitted-json:ev 4.098 0 1)) !>((field limited 'omitted_ranges')))
+    %+  expect-eq  !>([%o (my ~[['start' n+'0'] ['end' n+'1']])])
+    !>((field limited 'included_range'))
+    %+  expect-eq  !>([%a [%o (my ~[['start' n+'1'] ['end' n+'4098']])] ~])
+    !>((field limited 'omitted_ranges'))
   ==
 ::
 ++  test-citation-byte-length
@@ -270,7 +277,6 @@
 ++  test-citations-anchor-to-quoted-bytes
   =/  first  published
   =/  id  (need snapshot.source.first)
-  =/  sources  (~(put by *(map @tas context-source)) %note source.first)
   =/  refreshed
     (publish-snapshot:ev ~zod fixed-now source.first 'abc abc' %full 'local note' ~ %note store.first)
   =/  twice  (need snapshot.source.refreshed)

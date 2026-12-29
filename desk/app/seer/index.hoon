@@ -1,9 +1,8 @@
 /-  *seer
 /+  seer, ev=seer-evidence, effects=seer-effects, memory=seer-learning, cloze=seer-cloze
 ::
-::  seer's browser ui is deliberately server-rendered. htmx is the only
-::  client-side runtime: links and forms ask the agent for fresh html and
-::  replace #seer-app. everything still works as ordinary html without it.
+::  seer renders ordinary links and forms on the ship. htmx swaps
+::  #seer-app, and scripts handle features such as local file uploads.
 ::
 |%
 +$  page
@@ -18,7 +17,12 @@
   ==
 ::
 +$  picker-data
-  [%files dek=@tas total=@ud files=(list path)]
+  [dek=@tas total=@ud files=(list path)]
+::
+++  stack-url
+  |=  [owner=@p name=@tas]
+  ^-  tape
+  "/apps/seer/stack/{(scow %p owner)}/{(trip name)}"
 ::
 ++  clay-results
   |=  [our=@p ret=tape dek=@tas total=@ud hits=(list path)]
@@ -48,60 +52,35 @@
   =/  matches  ?:(?=([* ~] hits) "1 match" "{(scow %ud (lent hits))} matches")
   =/  files  ?:(=(total 1) "1 file" "{(scow %ud total)} files")
   =/  meta=tape  "showing {(scow %ud (lent shown))} of {matches} · {files} in {(trip dek)}"
+  =/  root=tape  "/{(scow %p our)}/{(trip dek)}"
+  =/  result
+    |=  [suffix=tape label=tape directory=?]
+    ^-  manx
+    =/  loc=tape  "{root}{suffix}"
+    ;li
+      ;a
+        =class         ?:(directory "clay-file clay-dir" "clay-file")
+        =href          ?:(=("" ret) "#" "{ret}?pick={loc}")
+        =data-locator  loc
+        =hx-boost      "false"
+        ;+  ;/  label
+      ==
+    ==
   ;ul.clay-results
     ;li.clay-results-meta
       ; {meta}
     ==
-    ;+  ?~  hits  ;span.hidden;
-        =/  desk-loc=tape
-          "/{(trip (scot %p our))}/{(trip dek)}"
-        =/  desk-href=tape
-          ?:  =("" ret)  "#"
-          "{ret}?pick={desk-loc}"
-        ;li
-          ;a.clay-file.clay-dir
-            =href          desk-href
-            =data-locator  desk-loc
-            =hx-boost      "false"
-            ;+  ;/  "whole desk · {files} as a listing"
-          ==
-        ==
-    ;+  ?^  hits  ;span.hidden;
-        ;li.clay-results-meta
-          ; no files match
-        ==
+    ;+  ?~  hits
+          ;li.clay-results-meta: no files match
+        (result "" "whole desk · {files} as a listing" %.y)
     ;*  %+  turn  dirs
         |=  dir=path
-        ^-  manx
-        =/  loc=tape
-          "/{(trip (scot %p our))}/{(trip dek)}{(spud dir)}"
-        =/  pick-href=tape
-          ?:  =("" ret)  "#"
-          "{ret}?pick={loc}"
-        ;li
-          ;a.clay-file.clay-dir
-            =href          pick-href
-            =data-locator  loc
-            =hx-boost      "false"
-            ;+  ;/  "{(spud dir)}/"
-          ==
-        ==
+        =/  suffix  (spud dir)
+        (result suffix "{suffix}/" %.y)
     ;*  %+  turn  shown
         |=  pax=path
-        ^-  manx
-        =/  loc=tape
-          "/{(trip (scot %p our))}/{(trip dek)}{(spud pax)}"
-        =/  pick-href=tape
-          ?:  =("" ret)  "#"
-          "{ret}?pick={loc}"
-        ;li
-          ;a.clay-file
-            =href          pick-href
-            =data-locator  loc
-            =hx-boost      "false"
-            ;+  ;/  (spud pax)
-          ==
-        ==
+        =/  suffix  (spud pax)
+        (result suffix suffix %.n)
   ==
 ++  render
   |=  $:  our=@p
@@ -264,14 +243,18 @@
         ==
     ==
   ::
+  ++  projection-details
+    |=  projection=json
+    ^-  manx
+    ;details.technical
+      ;summary: Technical details
+      ;+  (json-tree projection)
+    ==
+  ::
   ++  projection-complete
     |=  value=json
     ^-  ?
-    ?~  value  %.n
-    ?.  ?=([%o *] value)  %.n
-    =/  complete  (~(get by p.value) 'complete')
-    ?~  complete  %.n
-    =(u.complete [%b %.y])
+    =([%b %.y] (json-field value 'complete'))
   ::
   ++  json-field
     |=  [value=json key=@t]
@@ -318,9 +301,8 @@
     ;section.effect-preview
       ;+  ?:  =(%ok status.preview)  ;span.hidden;
           ;p.proposal-conflict: {(trip (problem-description:seer reason.preview))}
-      ;+  ?:  (projection-complete projection)  ;span.hidden;
-          ;p.proposal-conflict: This change is too large to review here. Ask for a smaller plan before approving it.
-      ;+  ?.  (projection-complete projection)  ;span.hidden;
+      ;+  ?.  (projection-complete projection)
+            ;p.proposal-conflict: This change is too large to review here. Ask for a smaller plan before approving it.
           ;div.diff-list
             ;*  (turn diffs.preview |=(diff=plan-diff (plan-diff-row diff headline)))
           ==
@@ -330,10 +312,7 @@
           ;p.muted: New cards enter your review queue.
       ;+  ?.  shared  ;span.hidden;
           ;p.muted: Subscribers to the affected stacks will see these changes.
-      ;details.technical
-        ;summary: Technical details
-        ;+  (json-tree projection)
-      ==
+      ;+  (projection-details projection)
     ==
   ::
   ++  plan-diff-row
@@ -467,10 +446,7 @@
           ;summary: Full message to the assistant
           ;+  (json-tree (json-field projection 'canonical_prompt'))
         ==
-        ;details.technical
-          ;summary: Technical details
-          ;+  (json-tree projection)
-        ==
+        ;+  (projection-details projection)
       ==
     ==
   ::
@@ -498,10 +474,7 @@
               ;+  ?^  body  ;span.hidden;
                   ;p.muted: This earlier response is unavailable for the selected assistant or sources.
             ==
-        ;details.technical
-          ;summary: Technical details
-          ;+  (json-tree projection)
-        ==
+        ;+  (projection-details projection)
       ==
     ==
   ::
@@ -689,6 +662,13 @@
   ++  receipt-row
     |=  receipt=operation-receipt
     ^-  manx
+    =/  field
+      |=  [label=tape value=tape]
+      ^-  manx
+      ;div
+        ;dt: {label}
+        ;dd: {value}
+      ==
     ;details.activity-row(data-key-item "receipt|{(scow %da epoch.receipt)}|{(trip id.receipt)}", tabindex "-1")
       ;summary
         ;span.activity-copy
@@ -717,42 +697,15 @@
           ;summary: Technical details
           ;div.disclosure-body
             ;dl.data-grid
-              ;div
-                ;dt: Operation ID
-                ;dd: {(trip id.receipt)}
-              ==
-              ;div
-                ;dt: History date
-                ;dd: {(scow %da epoch.receipt)}
-              ==
-              ;div
-                ;dt: Request fingerprint
-                ;dd: {(scow %ux digest.receipt)}
-              ==
-              ;div
-                ;dt: Result code
-                ;dd: {(trip status.receipt)} / {(trip reason.receipt)}
-              ==
-              ;div
-                ;dt: Library effect
-                ;dd: {(trip effect.receipt)}
-              ==
-              ;div
-                ;dt: Initiated by
-                ;dd: {(trip authority.receipt)}
-              ==
-              ;div
-                ;dt: State revision
-                ;dd: {(scow %ud revision.receipt)}
-              ==
-              ;div
-                ;dt: Approved plan
-                ;dd: {?~(plan.receipt "Not applicable" (scow %ux u.plan.receipt))}
-              ==
-              ;div
-                ;dt: Attempt
-                ;dd: {?~(attempt.receipt "Not applicable" (scow %ud u.attempt.receipt))}
-              ==
+              ;+  (field "Operation ID" (trip id.receipt))
+              ;+  (field "History date" (scow %da epoch.receipt))
+              ;+  (field "Request fingerprint" (scow %ux digest.receipt))
+              ;+  (field "Result code" "{(trip status.receipt)} / {(trip reason.receipt)}")
+              ;+  (field "Library effect" (trip effect.receipt))
+              ;+  (field "Initiated by" (trip authority.receipt))
+              ;+  (field "State revision" (scow %ud revision.receipt))
+              ;+  (field "Approved plan" ?~(plan.receipt "Not applicable" (scow %ux u.plan.receipt)))
+              ;+  (field "Attempt" ?~(attempt.receipt "Not applicable" (scow %ud u.attempt.receipt)))
             ==
             ;+  ?~  work.receipt  ;span.hidden;
                 (work-details u.work.receipt)
@@ -860,9 +813,7 @@
           =method   "post"
           =action   "/apps/seer/actions/add-context-source"
           =hx-post  "/apps/seer/actions/add-context-source"
-          ;input(type "hidden", name "scope-kind", value (trip -.scope));
-          ;input(type "hidden", name "scope-id", value (trip id.scope));
-          ;input(type "hidden", name "return", value "inbox");
+          ;*  (context-return-fields scope)
           ;label
             ;span: Source type
             ;select(name "kind", data-context-type "")
@@ -980,10 +931,7 @@
                 ;+  ;/(". Showing up to 32 KB.")
               ==
               ;+  (json-tree (json-field projection 'text'))
-              ;details.technical
-                ;summary: Technical details
-                ;+  (json-tree projection)
-              ==
+              ;+  (projection-details projection)
             ==
       ==
       ;form
@@ -1051,7 +999,7 @@
           ;h1: Settings
         ==
       ==
-      ;+  (login-panel 'settings')
+      ;+  login-panel
       ;+  maintenance-panel
       ;h2: History
       ;details.reveal
@@ -1117,9 +1065,8 @@
         ;summary: Permanently delete saved source text
         ;div.disclosure-body
           ;p.muted: Deleting a copy also removes retained AI text that depends on it. Copies supporting approved cards are protected.
-          ;+  ?^  snapshots  ;span.hidden;
-              ;p: There are no saved copies to delete.
-          ;+  ?~  snapshots  ;span.hidden;
+          ;+  ?~  snapshots
+                ;p: There are no saved copies to delete.
               ;form
                 =data-key-form  ""
                 =method   "post"
@@ -1164,18 +1111,22 @@
       ==
     ==
   ::
+  ++  nav-link
+    |=  [active=? url=tape label=tape shortcut=tape count=manx]
+    ^-  manx
+    ;a
+      =class         ?:(active "nav-link active" "nav-link")
+      =aria-current  ?:(active "page" "false")
+      =href          url
+      ;span.nav-label
+        ;span: {label}
+        ;kbd.nav-key(aria-hidden "true"): {shortcut}
+      ==
+      ;+  count
+    ==
+  ::
   ++  document
     ^-  manx
-    =/  viewport=tape
-      "width=device-width, initial-scale=1, viewport-fit=cover"
-    =/  light-scheme=tape  "(prefers-color-scheme: light)"
-    =/  dark-scheme=tape   "(prefers-color-scheme: dark)"
-    =/  status-attrs=mart
-      :~  [%id "request-status"]
-          [%class "request-status"]
-          [%role "status"]
-          [%aria-label "Loading"]
-      ==
     ::  a tab keeps the shell it loaded and swaps in only #seer-app. a
     ::  shell older than the conditional answer route leaves that route's
     ::  409 an error, so the refused card would stay on screen: reload into
@@ -1194,9 +1145,9 @@
     :~
       ;head
         ;meta(charset "utf-8");
-        ;meta(name "viewport", content viewport);
-        ;meta(name "theme-color", content "#efeae0", media light-scheme);
-        ;meta(name "theme-color", content "#14120f", media dark-scheme);
+        ;meta(name "viewport", content "width=device-width, initial-scale=1, viewport-fit=cover");
+        ;meta(name "theme-color", content "#efeae0", media "(prefers-color-scheme: light)");
+        ;meta(name "theme-color", content "#14120f", media "(prefers-color-scheme: dark)");
         ;link(rel "icon", type "image/png", href "/apps/seer/tile.png");
         ;title: Seer
         ;script(src "/apps/seer/htmx-min.js");
@@ -1213,7 +1164,6 @@
                   var mq =
                     window.matchMedia("(prefers-reduced-motion: reduce)");
                   var TARGETS = [
-                    ".item-summary",
                     ".stack-link",
                     "details > summary",
                     "[data-review-card]",
@@ -1239,14 +1189,12 @@
                       : ":not([data-shown])") + " > .flip-bar");
                   }
                   function typing(t) {
-                    var tag = t && t.tagName ? t.tagName : "";
+                    var tag = t && t.tagName;
                     return tag === "INPUT" || tag === "TEXTAREA"
                       || tag === "SELECT" || (t && t.isContentEditable);
                   }
                   function actionable(t) {
-                    return t && t.closest
-                      ? t.closest("button, a, summary")
-                      : null;
+                    return t && t.closest("button, a, summary");
                   }
                   function inClosedDetails(el) {
                     var node = el;
@@ -1273,11 +1221,7 @@
                   }
                   function activeTarget() {
                     var ae = document.activeElement;
-                    if (ae && ae.closest) {
-                      var found = ae.closest(TARGETS);
-                      if (found) { return found; }
-                    }
-                    return q("[data-vim-active]");
+                    return (ae && ae.closest(TARGETS)) || q("[data-vim-active]");
                   }
                   // The review card keeps its own keys (space, 1-4, esc);
                   // it is never part of the item ring or item actions.
@@ -1294,9 +1238,7 @@
                     return itemOf(el);
                   }
                   function itemOf(el) {
-                    return el && el.closest
-                      ? el.closest("[data-key-item]")
-                      : null;
+                    return el && el.closest("[data-key-item]");
                   }
                   function keyItem(el) {
                     var item = itemOf(el);
@@ -1366,10 +1308,8 @@
                     return null;
                   }
                   function clearTarget() {
-                    qa("[data-vim-active]").forEach(function (old) {
+                    qa("[data-vim-active], [data-vim-selected]").forEach(function (old) {
                       old.removeAttribute("data-vim-active");
-                    });
-                    qa("[data-vim-selected]").forEach(function (old) {
                       old.removeAttribute("data-vim-selected");
                     });
                   }
@@ -1481,9 +1421,7 @@
                   function focusForm() {
                     var target = activeTarget();
                     if (!target) { return false; }
-                    var form = target.matches("form")
-                      ? target
-                      : target.closest("form");
+                    var form = target.closest("form");
                     if (!form) { return false; }
                     var field = form.querySelector(
                       "textarea, input:not([type=hidden]), select, button"
@@ -1508,6 +1446,12 @@
                     return false;
                   }
                   function focusItemField(item) {
+                    var reason = item.querySelector("details > input[name=reason]");
+                    if (reason) {
+                      reason.parentElement.open = true;
+                      reason.focus();
+                      return true;
+                    }
                     var field = firstControl(
                       item, "textarea, input:not([type=hidden])"
                     );
@@ -1520,14 +1464,12 @@
                     var target = activeTarget();
                     var scope = assistant || (target && target.closest(".item"))
                       || q(".item[open]");
-                    if (scope && scope.matches && scope.matches(".item")) {
+                    if (scope && scope.matches(".item")) {
                       scope.open = true;
                       var panel = scope.querySelector(".card-assistant");
                       if (panel) { panel.open = true; }
                     }
-                    var field = scope && scope.querySelector
-                      ? scope.querySelector(".ai-form textarea")
-                      : null;
+                    var field = scope && scope.querySelector(".ai-form textarea");
                     if (field) { field.focus(); return true; }
                     if (assistant) {
                       var summary = assistant.querySelector(":scope > summary");
@@ -1551,12 +1493,7 @@
                     else if (!d.open) { d.showModal(); }
                   }
                   function go(path) {
-                    var links = qa("a[href]");
-                    var link = links.find(function (a) {
-                      return a.getAttribute("href") === path;
-                    });
-                    if (link) { link.click(); }
-                    else { window.location.href = path; }
+                    q('a[href="' + path + '"]').click();
                   }
                   function chordText(kind) {
                     return kind === "g"
@@ -1616,9 +1553,7 @@
                     return s;
                   }
                   function fuzzFilter(input) {
-                    var box = input.closest(".clay-picker");
-                    if (!box) { return; }
-                    var list = box.querySelector(".clay-results");
+                    var list = input.closest(".clay-picker").querySelector(".clay-results");
                     if (!list) { return; }
                     var q = input.value.trim();
                     var rows = qa("li", list).filter(function (li) {
@@ -1643,26 +1578,22 @@
                       if (vis) { shown += 1; list.appendChild(p[2]); }
                     });
                     var meta = list.querySelector(".clay-results-meta");
-                    if (meta) {
-                      if (!meta.dataset.summary) {
-                        meta.dataset.summary = meta.textContent;
-                      }
-                      meta.textContent = q
-                        ? shown + " of " + rows.length + " loaded files match"
-                        : meta.dataset.summary;
+                    if (!meta.dataset.summary) {
+                      meta.dataset.summary = meta.textContent;
                     }
+                    meta.textContent = q
+                      ? shown + " of " + rows.length + " loaded files match"
+                      : meta.dataset.summary;
                   }
                   function contextFormStatus(form, message, state) {
                     var status =
                       form.querySelector("[data-context-file-status]");
-                    if (!status) { return; }
                     status.textContent = message || "";
                     if (state) { status.setAttribute("data-state", state); }
                     else { status.removeAttribute("data-state"); }
                   }
                   function syncContextForm(form) {
                     var select = form.querySelector("[data-context-type]");
-                    if (!select) { return; }
                     var file = select.querySelector('option[value="file"]');
                     if (file) { file.disabled = false; }
                     var kind = select.value || "note";
@@ -1679,19 +1610,17 @@
                       });
                     });
                     var button = form.querySelector("[data-context-submit]");
-                    if (button) {
-                      var labels = {
-                        note: "Add note",
-                        clay: "Attach ship file",
-                        file: "Attach local file",
-                        web: "Fetch web page"
-                      };
-                      button.textContent = labels[kind] || "Add source";
-                      var content =
-                        form.querySelector("[data-context-file-content]");
-                      button.disabled =
-                        kind === "file" && !(content && content.value);
-                    }
+                    var labels = {
+                      note: "Add note",
+                      clay: "Attach ship file",
+                      file: "Attach local file",
+                      web: "Fetch web page"
+                    };
+                    button.textContent = labels[kind] || "Add source";
+                    var content =
+                      form.querySelector("[data-context-file-content]");
+                    button.disabled =
+                      kind === "file" && !(content && content.value);
                     var pickerHost = form.closest("details.context-add");
                     if (pickerHost) {
                       var pickerBlock =
@@ -1699,13 +1628,9 @@
                       if (pickerBlock) { pickerBlock.hidden = kind !== "clay"; }
                     }
                   }
-                  function syncContextForms() {
-                    qa("[data-context-form]").forEach(syncContextForm);
-                  }
                   async function loadContextFile(input) {
                     var form = input.closest("[data-context-form]");
                     var file = input.files && input.files[0];
-                    if (!form) { return; }
                     var content =
                       form.querySelector("[data-context-file-content]");
                     var locator =
@@ -1782,7 +1707,7 @@
                     });
                   }
                   function sync() {
-                    syncContextForms();
+                    qa("[data-context-form]").forEach(syncContextForm);
                     var r = root();
                     if (r) {
                       var left =
@@ -1820,7 +1745,7 @@
                   }
                   document.addEventListener("toggle", function (e) {
                     var t = e.target;
-                    if (t && t.matches && t.matches("details[data-persist]")) {
+                    if (t.matches("details[data-persist]")) {
                       open[t.getAttribute("data-persist")] = t.open;
                     }
                   }, true);
@@ -1843,13 +1768,9 @@
                     });
                   });
                   document.addEventListener("click", function (e) {
-                    var summary = e.target && e.target.closest
-                      ? e.target.closest(".item-summary")
-                      : null;
+                    var summary = e.target.closest(".item-summary");
                     if (summary) { focusTarget(summary); }
-                    var pick = e.target && e.target.closest
-                      ? e.target.closest("a.clay-file")
-                      : null;
+                    var pick = e.target.closest("a.clay-file");
                     if (pick) {
                       var pickScope =
                         pick.closest("details.context-add") || document;
@@ -1872,8 +1793,7 @@
                     }
                   });
                   document.addEventListener("input", function (e) {
-                    if (e.target && e.target.matches
-                      && e.target.matches('.clay-search input[name="q"]')) {
+                    if (e.target.matches('.clay-search input[name="q"]')) {
                       fuzzFilter(e.target);
                     }
                   });
@@ -1884,22 +1804,18 @@
                     var form = picker.querySelector("form.clay-search");
                     var desk =
                       form && form.querySelector('select[name="desk"]');
-                    var box = picker.querySelector("#clay-results-box")
-                      || picker.querySelector("[id^=clay-results]");
                     if (!form || !desk || !desk.value) { return; }
-                    if (box && box.querySelector("ul.clay-results, a.clay-file")) { return; }
+                    if (picker.querySelector("#clay-results-box ul.clay-results")) { return; }
                     if (form.clayRequest) { return; }
                     form.requestSubmit();
                   }
                   document.addEventListener("toggle", function (e) {
-                    if (e.target && e.target.matches
-                      && e.target.matches("details.context-add")
-                      && e.target.open) {
+                    if (e.target.matches("details.context-add") && e.target.open) {
                       maybeAutoLoad(e.target);
                     }
                   }, true);
                   document.addEventListener("htmx:afterSwap", function (e) {
-                    if (e.target && e.target.id === "clay-results-box") {
+                    if (e.target.id === "clay-results-box") {
                       var picker = e.target.closest(".clay-picker");
                       var q = picker
                         && picker.querySelector('.clay-search input[name="q"]');
@@ -1907,31 +1823,25 @@
                     }
                   });
                   document.addEventListener("change", function (e) {
-                    if (e.target && e.target.matches
-                      && e.target.matches("[data-context-type]")) {
+                    if (e.target.matches("[data-context-type]")) {
                       var host = e.target.closest("[data-context-form]");
                       syncContextForm(host);
                       if (e.target.value === "clay") {
                         maybeAutoLoad(e.target.closest("details.context-add"));
                       }
                     }
-                    if (e.target && e.target.matches
-                      && e.target.matches("[data-context-file]")) {
+                    if (e.target.matches("[data-context-file]")) {
                       loadContextFile(e.target);
                     }
                   });
                   document.addEventListener("htmx:beforeRequest", function (e) {
-                    var el = e.detail ? e.detail.elt : null;
                     lastTargetKey = targetKey(activeTarget()) || lastTargetKey;
-                    if (el && el.hasAttribute
-                      && el.hasAttribute("data-grade")) {
+                    if (e.target.hasAttribute("data-grade")) {
                       done += 1;
                     }
                   });
                   document.addEventListener("htmx:responseError", function (e) {
-                    var el = e.detail ? e.detail.elt : null;
-                    if (el && el.hasAttribute
-                      && el.hasAttribute("data-grade") && done > 0) {
+                    if (e.target.hasAttribute("data-grade") && done > 0) {
                       done -= 1;
                     }
                   });
@@ -1968,9 +1878,7 @@
                     });
                   });
                   document.addEventListener("click", function (e) {
-                    var opener = e.target && e.target.closest
-                      ? e.target.closest("[data-key-help-open]")
-                      : null;
+                    var opener = e.target.closest("[data-key-help-open]");
                     if (opener) { e.preventDefault(); help(true); }
                   });
                   document.addEventListener("keydown", function (e) {
@@ -2128,11 +2036,7 @@
                       }
                     }
                   });
-                  if (document.readyState === "loading") {
-                    document.addEventListener("DOMContentLoaded", sync);
-                  } else {
-                    sync();
-                  }
+                  document.addEventListener("DOMContentLoaded", sync);
                 })();
                 '''
         ;script:'''
@@ -2168,7 +2072,9 @@
                 document.addEventListener("input", function (event) {
                   const field = event.target;
                   if (field.closest(".poll-region")) {
-                    field.toggleAttribute("data-unsaved", field.value !== field.defaultValue);
+                    field.toggleAttribute("data-unsaved", field.type === "checkbox"
+                      ? field.checked !== field.defaultChecked
+                      : field.value !== field.defaultValue);
                   }
                 });
                 document.addEventListener("htmx:beforeSwap", function (e) {
@@ -2398,10 +2304,11 @@
                   function localize(root) {
                     root.querySelectorAll("time[datetime]").forEach(function (stamp) {
                       const instant = new Date(stamp.dateTime);
-                      const list = stamp.closest(".activity-list");
-                      if (list) {
+                      const summary = stamp.closest(".activity-list > .activity-row > summary");
+                      if (summary) {
+                        const row = summary.parentElement;
+                        const list = row.parentElement;
                         const day = date.format(instant);
-                        const row = stamp.closest(".activity-row");
                         if (list.dataset.day !== day) {
                           const heading = document.createElement("h3");
                           heading.className = "activity-day";
@@ -2410,7 +2317,7 @@
                           list.dataset.day = day;
                         }
                       }
-                      stamp.textContent = (list ? time : full).format(instant);
+                      stamp.textContent = (summary ? time : full).format(instant);
                     });
                     root.querySelectorAll("option[data-at]").forEach(function (option) {
                       option.textContent = option.dataset.label + " · " + full.format(new Date(option.dataset.at));
@@ -2468,7 +2375,6 @@
                  --chrome: rgba(239,234,224,.92);
                  --shadow-card: 0 0 0 1px rgba(60,48,24,.08),
                    0 1px 2px rgba(60,48,24,.08), 0 12px 32px -8px rgba(60,48,24,.16);
-                 --shadow: var(--shadow-card);
                  --r-control: 6px;
                  --r-panel: 10px;
                  --r-card: 14px;
@@ -2640,7 +2546,6 @@
                  min-width: 0;
                }
                .nav-key {
-                 background: transparent;
                  border: 1px solid var(--line);
                  border-radius: var(--r-control);
                  color: var(--soft);
@@ -2763,7 +2668,7 @@
                  padding: .25rem .5rem;
                  white-space: nowrap;
                }
-               .prompt { white-space: pre-wrap; }
+               .prompt, .answer { white-space: pre-wrap; }
                details.reveal {
                  border-top: 1px solid var(--line);
                  min-width: 0;
@@ -2776,7 +2681,8 @@
                  list-style-position: inside;
                  padding: 1rem 1.2rem;
                }
-               .answer { white-space: pre-wrap; }
+               /* A reveal stacks its children with no gap of their own. */
+               details.reveal > form { margin-bottom: 1rem; }
                .key-hint {
                  border: 1px solid var(--line);
                  border-radius: var(--r-control);
@@ -2854,8 +2760,7 @@
                .done-block .button { margin-top: .6rem; }
                '''
         ;style:'''
-               .stack-head {
-                 align-items: start;
+               .stack-head, .proposal-head {
                  display: flex;
                  gap: 1rem;
                  justify-content: space-between;
@@ -2922,7 +2827,6 @@
                .ai-version p {
                  font-size: .875rem;
                  line-height: 1.5;
-                 margin: 0;
                  white-space: pre-wrap;
                }
                .ai-waiting {
@@ -2955,12 +2859,7 @@
                  0%, 70%, 100% { opacity: .2; transform: translateY(0); }
                  35% { opacity: .85; transform: translateY(-1px); }
                }
-               .ai-form {
-                 background: transparent;
-                 display: grid;
-                 gap: .7rem;
-                 min-width: 0;
-               }
+               .ai-form { gap: .7rem; }
                .ai-form-row {
                  align-items: end;
                  display: grid;
@@ -2987,7 +2886,6 @@
                  justify-content: space-between;
                  padding: 1.15rem;
                }
-               .capture-head > .inline { flex: none; }
                .capture-copy { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere; }
                .capture-meta {
                  align-items: center;
@@ -2998,12 +2896,7 @@
                }
                .proposal { padding: 1.15rem; }
                .proposal + .proposal { border-top: 1px solid var(--line); }
-               .proposal-head {
-                 align-items: start;
-                 display: flex;
-                 gap: 1rem;
-                 justify-content: space-between;
-               }
+               .proposal-head { align-items: start; }
                .proposal-body { display: grid; gap: .9rem; margin-top: 1rem; }
                .proposal-answer {
                  background: var(--surface-2);
@@ -3045,10 +2938,10 @@
                form[data-vim-active] { border-radius: var(--r-control); }
                .flip > .flip-bar[data-vim-active] { outline-offset: -4px; }
                .capture[data-vim-active] {
+                 background: var(--cursor-tint);
                  border-color: var(--cursor);
                  outline: none;
                }
-               .capture[data-vim-active] { background: var(--cursor-tint); }
                .stack-row[data-vim-active],
                .proposal[data-vim-active], .activity-row[data-vim-active],
                .account-list .panel[data-vim-active],
@@ -3107,7 +3000,7 @@
                  white-space: nowrap;
                  z-index: 80;
                }
-               @container (max-width: 44rem) {
+               @container (30rem < width <= 44rem) {
                  .ai-form-row {
                    grid-template-columns: repeat(2, minmax(0, 1fr));
                  }
@@ -3115,21 +3008,9 @@
                    grid-column: 1 / -1;
                    grid-row: 1;
                  }
-                 .ai-form-row > label:nth-child(1) {
-                   grid-column: 1;
-                   grid-row: 2;
-                 }
-                 .ai-form-row > label:nth-child(3) {
-                   grid-column: 2;
-                   grid-row: 2;
-                 }
                }
                @container (max-width: 30rem) {
                  .ai-form-row { grid-template-columns: 1fr; }
-                 .ai-form-row > * {
-                   grid-column: 1 !important;
-                   grid-row: auto !important;
-                 }
                }
                @media (prefers-reduced-motion: reduce) {
                  .thinking-dots span { animation: none; opacity: .55; transform: none; }
@@ -3140,7 +3021,6 @@
                }
                @media (max-width: 650px) {
                  * { -webkit-tap-highlight-color: transparent; }
-                 html { font-size: 16px; }
                  body { overscroll-behavior-y: none; }
                  .app-shell {
                    display: block;
@@ -3168,10 +3048,7 @@
                    backdrop-filter: blur(18px);
                    -webkit-backdrop-filter: blur(18px);
                    background: var(--chrome);
-                   border: 0;
-                   border-top: 1px solid var(--line);
                    bottom: 0;
-                   display: grid;
                    grid-template-columns: repeat(4, minmax(0, 1fr));
                    left: 0;
                    padding-bottom: env(safe-area-inset-bottom);
@@ -3182,8 +3059,6 @@
                  .nav-link {
                    border: 0;
                    border-right: 1px solid var(--line);
-                   color: var(--muted);
-                   display: flex;
                    flex-wrap: wrap;
                    gap: .25rem;
                    justify-content: center;
@@ -3196,7 +3071,7 @@
                    background: var(--surface);
                    box-shadow: inset 0 2px 0 var(--ink);
                  }
-                 .nav-count { font-size: .75rem; line-height: 1; }
+                 .nav-count { line-height: 1; }
                  .nav-label { gap: .3rem; }
                  .nav-label > span { font-size: .88rem; }
                  .sidebar-foot { display: none; }
@@ -3208,15 +3083,12 @@
                      calc(6.5rem + env(safe-area-inset-bottom));
                  }
                  .page-head {
-                   align-items: end;
                    gap: 1rem;
                    margin-bottom: 1.25rem;
                    padding-bottom: 1.1rem;
                  }
                  .page-copy { gap: .35rem; min-width: 0; }
-                 .page-copy .muted { font-size: .9rem; }
                  h2 { font-size: 1rem; }
-                 .meta { font-size: .75rem; }
                  button, .button {
                    font-size: .88rem;
                    min-height: 3rem;
@@ -3229,14 +3101,13 @@
                  }
                  textarea { min-height: 8.5rem; }
                  form { gap: 1rem; }
-                 label { font-size: .875rem; gap: .45rem; }
+                 label { gap: .45rem; }
                  .stack-list { overflow: clip; }
                  .stack-link { min-height: 4.9rem; padding: 1rem; }
                  .stack-name { gap: .22rem; }
-                 .row-end { font-size: .75rem; }
                  .two { grid-template-columns: 1fr; }
                  .flash {
-                   font-size: .875rem; margin-bottom: 1rem;
+                   font-size: .875rem;
                    padding: .75rem .85rem;
                  }
                  .review-done { padding: 3.2rem .5rem 1rem; }
@@ -3253,8 +3124,6 @@
                    white-space: nowrap;
                  }
                  .action-row { width: 100%; }
-                 .action-row form, .action-row button { width: 100%; }
-                 .ai-form-row { grid-template-columns: 1fr; }
                  .ai-diff { grid-template-columns: 1fr; }
                  .capture-head { padding: 1rem; }
                  .proposal { padding: 1rem; }
@@ -3266,9 +3135,6 @@
                  }
                  .decision-row form, .decision-row button { width: 100%; }
                  .vim-chord { display: none; }
-               }
-               @media (max-width: 430px) {
-                 .item-list { grid-template-columns: 1fr; }
                }
                '''
         ;style:'''
@@ -3313,7 +3179,6 @@
                  color: var(--muted);
                  flex: none;
                  font-size: .75rem;
-                 font-variant-numeric: tabular-nums;
                }
                .context-body {
                  border-top: 1px solid var(--line);
@@ -3350,13 +3215,8 @@
                  font-size: .75rem;
                  text-transform: uppercase;
                }
-               .context-locator {
-                 color: var(--muted);
-                 font-size: .75rem;
-                 line-height: 1.4;
-                 overflow-wrap: anywhere;
-               }
-               .context-source-status {
+               .context-locator { overflow-wrap: anywhere; }
+               .context-locator, .context-source-status {
                  color: var(--muted);
                  font-size: .75rem;
                  line-height: 1.4;
@@ -3381,24 +3241,15 @@
                  padding: .35rem .55rem;
                }
                .icon-button {
-                 align-items: center;
                  background: var(--surface-2);
                  border: 1px solid var(--line);
-                 border-radius: var(--r-control);
                  color: var(--muted);
-                 cursor: pointer;
-                 display: inline-flex;
                  font: inherit;
                  font-size: .9rem;
-                 justify-content: center;
                  line-height: 1;
                  min-height: 2rem;
                  min-width: 2rem;
                  padding: 0;
-               }
-               .icon-button:focus-visible {
-                 outline: 2px solid var(--danger);
-                 outline-offset: 1px;
                }
                .context-members {
                  border-top: 1px dashed var(--line);
@@ -3425,6 +3276,8 @@
                  justify-content: space-between;
                  min-width: 0;
                }
+               /* A row with an attach button leaves room below the button. */
+               .context-member:has(> form) { padding-bottom: 1rem; }
                .context-member-path {
                  color: var(--muted);
                  font-family: var(--font-mono);
@@ -3462,7 +3315,6 @@
                .context-file-input {
                  border: 1px dashed var(--line-strong);
                  border-radius: var(--r-panel);
-                 display: grid;
                  gap: .45rem;
                  padding: .75rem;
                }
@@ -3572,10 +3424,8 @@
                  padding: 0;
                  width: auto;
                }
-               .context-choice .context-scope { font-size: .75rem; }
                @media (max-width: 650px) {
                  .context-summary { min-height: 3.8rem; padding: .85rem 1rem; }
-                 .context-body { padding: 1rem; }
                  .context-source { display: grid; justify-content: stretch; }
                  .context-source-actions { justify-content: end; width: 100%; }
                  .context-type-row { grid-template-columns: 1fr; }
@@ -3584,7 +3434,6 @@
                @media (min-width: 651px) {
                  .utility-nav[popover] {
                    position: static;
-                   display: grid;
                    inset: auto;
                    margin: 2rem 0 0;
                    padding: 0;
@@ -3613,12 +3462,9 @@
                }
                .utility-nav a[aria-current="page"] { font-weight: 650; }
                .key-hint-button {
-                 align-items: center;
                  background: transparent;
                  border: 0;
-                 border-radius: var(--r-control);
                  color: var(--muted);
-                 cursor: pointer;
                  display: none;
                  font: inherit;
                  font-size: .875rem;
@@ -3720,9 +3566,6 @@
                .capture-head h3 { font-size: 1.125rem; line-height: 1.35; }
                .capture-meta { font-family: inherit; font-size: .8125rem; line-height: 1.5; }
                .capture-workflow { display: grid; gap: 1rem; padding: 1.25rem; }
-               .capture-workflow > .context-panel { background: transparent; border-width: 1px 0; border-radius: 0; }
-               .capture-workflow > .context-panel .context-summary { padding-left: 0; padding-right: 0; }
-               .capture-workflow > .context-panel .context-body { padding-left: 0; padding-right: 0; }
                .capture .pill { flex: none; white-space: normal; }
                .effect-preview { display: grid; gap: 1rem; }
                .diff-list { display: grid; gap: 1.25rem; }
@@ -3739,7 +3582,6 @@
                .history-entry { border-bottom: 1px solid var(--line); display: grid; gap: .5rem; padding: .75rem 0; }
                .work-status { align-items: center; display: flex; flex-wrap: wrap; gap: .75rem 1rem; line-height: 1.6; }
                .work-status > p { flex-basis: 100%; }
-               .work-status > a { font-size: .8125rem; }
                .settings-section { display: grid; gap: .5rem; margin-bottom: 2rem; }
                .settings-section > h2 { font-size: 1.125rem; }
                .settings-page > h2 { font-size: 1.125rem; margin-bottom: .5rem; }
@@ -3756,7 +3598,6 @@
                }
                .account-list article > form { justify-items: start; }
                .account-list article > h3 { font-size: 1rem; }
-               .settings-page .login-panel { margin-top: 0; }
                .proposal-conflict { font-size: .875rem; line-height: 1.6; }
                .proposal .decision-row { align-items: end; }
                .task-sources { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
@@ -3811,7 +3652,7 @@
                  input:hover, textarea:hover, select:hover {
                    border-color: var(--ink);
                  }
-                 .nav-link:hover {
+                 .nav-link:hover, .utility-nav a:hover {
                    background: var(--surface);
                    color: var(--ink);
                  }
@@ -3819,27 +3660,17 @@
                    border-color: var(--line-strong);
                    color: var(--muted);
                  }
-                 .stack-link:hover { background: var(--surface-2); }
                  .breadcrumb:hover { color: var(--ink); }
-                 .item-summary:hover { background: var(--surface-2); }
+                 .stack-link:hover, .item-summary:hover, .activity-row > summary:hover,
                  .context-summary:hover, .context-add > summary:hover {
                    background: var(--surface-2);
-                 }
-                 .icon-button:hover {
-                   border-color: var(--danger);
-                   color: var(--danger);
                  }
                  .context-members-summary:hover {
                    color: var(--ink);
                  }
                  .clay-results a:hover { text-decoration: underline; }
-                 .utility-nav a:hover {
-                   background: var(--surface);
-                   color: var(--ink);
-                 }
                  .key-hint-button:hover { background: var(--surface); color: var(--ink); }
                  .quiet-link:hover { color: var(--ink); }
-                 .activity-row > summary:hover { background: var(--surface-2); }
                }
                @media (pointer: coarse) {
                  input, textarea, select { font-size: 1rem; }
@@ -4233,7 +4064,6 @@
                '''
         ;style:'''
                .inbox-queue { display: grid; gap: 1rem; margin-bottom: 1.5rem; }
-               .inbox-queue:empty { display: none; }
                .inbox-queue > *, .proposal-body, .diff-columns > * { min-width: 0; }
                .inbox-queue .decision-row {
                  position: sticky;
@@ -4246,7 +4076,6 @@
                }
                .inbox-queue .decision-row .technical { display: inline-block; margin-right: .75rem; }
                .inbox-queue .decision-row .technical[open] { display: block; margin: 0 0 .5rem; }
-               .inbox-queue .decision-row .technical input { width: 100%; }
                .decision-row button { overflow-wrap: anywhere; }
                .proposal-head h3, .diff-version .readable-text { font: 1.125rem/1.5 var(--font-card); }
                .proposal-head h3 { font-weight: 650; }
@@ -4304,46 +4133,22 @@
               ;span: Seer
             ==
             ;nav.primary-nav(aria-label "Primary")
-              ;a
-                =class         ?:(review-active "nav-link active" "nav-link")
-                =aria-current  ?:(review-active "page" "false")
-                =href          "/apps/seer/review"
-                ;span.nav-label
-                  ;span: Review
-                  ;kbd.nav-key(aria-hidden "true"): g r
-                ==
-                ;span#review-count.nav-count: {(scow %ud (lent reviews))}
-              ==
-              ;a
-                =class         ?:(inbox-active "nav-link active" "nav-link")
-                =aria-current  ?:(inbox-active "page" "false")
-                =href          "/apps/seer/inbox"
-                ;span.nav-label
-                  ;span: Inbox
-                  ;kbd.nav-key(aria-hidden "true"): g i
-                ==
-                ;span#inbox-count.nav-count: {(scow %ud inbox-count)}
-              ==
-              ;a
-                =class         ?:(library-active "nav-link active" "nav-link")
-                =aria-current  ?:(library-active "page" "false")
-                =href          "/apps/seer/stacks"
-                ;span.nav-label
-                  ;span: Library
-                  ;kbd.nav-key(aria-hidden "true"): g l
-                ==
-                ;span.nav-count: {(scow %ud stack-count)}
-              ==
-              ;a
-                =class         ?:(shared-active "nav-link active" "nav-link")
-                =aria-current  ?:(shared-active "page" "false")
-                =href          "/apps/seer/subscriptions"
-                ;span.nav-label
-                  ;span: Shared
-                  ;kbd.nav-key(aria-hidden "true"): g s
-                ==
-                ;span.nav-count: {(scow %ud subscription-count)}
-              ==
+              ;+  %:  nav-link
+                    review-active  "/apps/seer/review"  "Review"  "g r"
+                    ;span#review-count.nav-count: {(scow %ud (lent reviews))}
+                  ==
+              ;+  %:  nav-link
+                    inbox-active  "/apps/seer/inbox"  "Inbox"  "g i"
+                    ;span#inbox-count.nav-count: {(scow %ud inbox-count)}
+                  ==
+              ;+  %:  nav-link
+                    library-active  "/apps/seer/stacks"  "Library"  "g l"
+                    ;span.nav-count: {(scow %ud stack-count)}
+                  ==
+              ;+  %:  nav-link
+                    shared-active  "/apps/seer/subscriptions"  "Shared"  "g s"
+                    ;span.nav-count: {(scow %ud subscription-count)}
+                  ==
             ==
             ;button.app-menu-button.secondary(type "button", popovertarget "app-menu"): More
             ;nav#app-menu.utility-nav(aria-label "App", popover "auto")
@@ -4364,11 +4169,10 @@
             ;div.sidebar-foot: {(scow %p our)}
           ==
           ;div.workspace
-            ;+  [[%div status-attrs] ~]
+            ;div#request-status.request-status(role "status", aria-label "Loading");
             ;div#content.content(tabindex "-1")
               ;+
-              ?^  resolution  ;div#request-notice(role "alert");
-              ?~  notice
+              ?:  ?|(?=(^ resolution) ?=(~ notice))
                 ;div#request-notice(role "alert");
               ;div#request-notice.flash(role "status")
                 ;p: {(trip u.notice)}
@@ -4392,7 +4196,7 @@
       %subscriptions  subscriptions-page
       %activity       activity-page
       %settings       settings-page
-      %stack          (stack-page owner.page name.page)
+      %stack          (stack-page +.page)
       %stack-browse   (stack-page owner.page name.page)
     ==
   ::
@@ -4403,17 +4207,15 @@
     =/  tree=(map @tas capture)  captures
     =/  active=(list [@tas capture])  ~
     =/  recent=(list [@tas capture])  ~
-    =/  completed=@ud  0
     |-
-    ^-  [active=(list [@tas capture]) recent=(list [@tas capture]) completed=@ud]
-    ?~  tree  [active recent completed]
+    ^-  [active=(list [@tas capture]) recent=(list [@tas capture])]
+    ?~  tree  [active recent]
     =/  right  $(tree r.tree)
     =.  active  active.right
     =.  recent  recent.right
-    =.  completed  completed.right
     ?:  =(%open status.q.n.tree)
       $(tree l.tree, active [n.tree active])
-    $(tree l.tree, recent (retain-recent-capture n.tree recent 20), completed +(completed))
+    $(tree l.tree, recent (retain-recent-capture n.tree recent 20))
   ::
   ++  retain-recent-capture
     |=  [row=[@tas capture] rows=(list [@tas capture]) limit=@ud]
@@ -4502,17 +4304,15 @@
             ;strong: Request a change
           ==
           ;div#change-request.disclosure-body
-            ;+  ?^  available-models  ;span.hidden;
-                ;p.muted
-                  ;a(href "/apps/seer/settings"): Connect an assistant
-                  ;+  ;/(" to request a change.")
-                ==
-            ;+  ?~  available-models  ;span.hidden;
+            ;+  ?~  available-models
+                  ;p.muted
+                    ;a(href "/apps/seer/settings"): Connect an assistant
+                    ;+  ;/(" to request a change.")
+                  ==
                 ;form.command-form
                   =method   "post"
                   =action   "/apps/seer/actions/request-change"
                   =hx-post  "/apps/seer/actions/request-change"
-                  ;input(type "hidden", name "start", value "false");
                   ;label
                     ;span: What should change?
                     ;textarea(name "prompt", required "", placeholder "Shorten the answers in my Biology stack.");
@@ -4541,13 +4341,9 @@
             ;div.disclosure-body
               ;p.muted: Showing the latest 20 completed drafts.
               ;div.stack-list
-                ;*  %+  turn  recent.selected
-                    |=  [capture-id=@tas session=capture]
-                    (capture-history-row capture-id session)
+                ;*  (turn recent.selected capture-history-row)
               ==
-              ;*  %+  turn  finished
-                  |=  [change-id=@tas request=change-request]
-                  (change-row change-id request)
+              ;*  (turn finished change-row)
             ==
           ==
     ==
@@ -4555,24 +4351,11 @@
   ++  change-row
     |=  [change-id=@tas request=change-request]
     ^-  manx
-    =/  active=?
-      ?|  =(%pending status.request)
-          =(%working status.request)
-      ==
+    =/  active=?  ?=(?(%pending %working) status.request)
     =/  description=tape
       ?:  =(0 id.profile.request)  "Suggested by an assistant"
       (trip label.profile.request)
-    =/  status=tape
-      ?-  status.request
-        %draft     "Draft"
-        %pending   "Queued"
-        %working   "Preparing changes"
-        %ready     "Ready to review"
-        %failed    "Needs attention"
-        %applied   "Applied"
-        %rejected  "Closed"
-      ==
-    =/  change-tape=tape  (tas-tape change-id)
+    =/  change-tape=tape  (trip change-id)
     %-  poll-region
     :-  "change-{(scow %ux (sham change-id))}"
     :-  "/apps/seer/inbox"
@@ -4588,8 +4371,13 @@
             ;+  (source-count packet.request)
           ==
         ==
-        ;+  ?:  ?|(active =(%ready status.request))  ;span.hidden;
-            ;span.meta: {status}
+        ;+  ?-  status.request
+              ?(%pending %working %ready)  ;span.hidden;
+              %draft     ;span.meta: Draft
+              %failed    ;span.meta: Needs attention
+              %applied   ;span.meta: Applied
+              %rejected  ;span.meta: Closed
+            ==
       ==
       ;div.proposal-body.change-body
         ;+  (work-panel [%change our %root change-id] 'inbox')
@@ -4638,20 +4426,10 @@
                   (work-context-panel [%change change-id])
               ;div.decision-row(data-key-actions "")
                 ;+  ?:  =('evidence-purged' response.request)  ;span.hidden;
-                    ;form.inline
-                      =method   "post"
-                      =action   "/apps/seer/actions/retry-change"
-                      =hx-post  "/apps/seer/actions/retry-change"
-                      ;input(type "hidden", name "change-id", value change-tape);
-                      ;button.secondary(type "submit"): Try again
-                    ==
-                ;form.inline
-                  =method   "post"
-                  =action   "/apps/seer/actions/reject-change"
-                  =hx-post  "/apps/seer/actions/reject-change"
-                  ;input(type "hidden", name "change-id", value change-tape);
-                  ;button.secondary(type "submit"): Reject
-                ==
+                    %^  change-action  change-id  "/apps/seer/actions/retry-change"
+                    ;button.secondary(type "submit"): Try again
+                ;+  %^  change-action  change-id  "/apps/seer/actions/reject-change"
+                    ;button.secondary(type "submit"): Reject
               ==
             ==
           %applied
@@ -4663,6 +4441,17 @@
         ;+  ?:  =(0 id.profile.request)  ;span.hidden;
             (learning-panel [%change change-id] prompt.request provider.profile.request)
       ==
+    ==
+  ::
+  ++  change-action
+    |=  [change-id=@tas url=tape button=manx]
+    ^-  manx
+    ;form.inline
+      =method   "post"
+      =action   url
+      =hx-post  url
+      ;input(type "hidden", name "change-id", value (trip change-id));
+      ;+  button
     ==
   ::
   ++  change-ready
@@ -4692,13 +4481,8 @@
             ;span.hidden;
           ;p.proposal-conflict: This preview no longer matches the proposed change. Reject it and request an updated plan.
       ;div.decision-row(data-key-actions "")
-        ;form.inline
-          =method   "post"
-          =action   "/apps/seer/actions/reject-change"
-          =hx-post  "/apps/seer/actions/reject-change"
-          ;input(type "hidden", name "change-id", value (tas-tape change-id));
-          ;button.secondary(type "submit"): Reject
-        ==
+        ;+  %^  change-action  change-id  "/apps/seer/actions/reject-change"
+            ;button.secondary(type "submit"): Reject
         ;+
         ?.  ?&  =(%library target.request)
                 =(%ok status.preview)
@@ -4710,7 +4494,7 @@
           =method   "post"
           =action   "/apps/seer/actions/apply-change"
           =hx-post  "/apps/seer/actions/apply-change"
-          ;input(type "hidden", name "change-id", value (tas-tape change-id));
+          ;input(type "hidden", name "change-id", value (trip change-id));
           ;input(type "hidden", name "digest", value (scow %ux digest.preview));
           ;button(type "submit"): Apply
         ==
@@ -4725,13 +4509,8 @@
       ;+  ?:  =('' summary.request)  ;span.hidden;
           ;div.proposal-answer: {(trip summary.request)}
       ;div.decision-row(data-key-actions "")
-        ;form.inline
-          =method   "post"
-          =action   "/apps/seer/actions/delete-change"
-          =hx-post  "/apps/seer/actions/delete-change"
-          ;input(type "hidden", name "change-id", value (tas-tape change-id));
-          ;button.danger(type "submit"): Remove from history
-        ==
+        ;+  %^  change-action  change-id  "/apps/seer/actions/delete-change"
+            ;button.danger(type "submit"): Remove from history
       ==
     ==
   ::
@@ -4741,7 +4520,7 @@
     =/  drafts=(list [@tas proposal])  ~(tap by proposals.session)
     =/  attrs=mart
       :*  [%class "capture"]
-          ?^(drafts ~ ~[[%data-key-item "capture|{(tas-tape capture-id)}"] [%tabindex "-1"]])
+          ?^(drafts ~ ~[[%data-key-item "capture|{(trip capture-id)}"] [%tabindex "-1"]])
       ==
     :-  [%article attrs]
     :~
@@ -4764,7 +4543,7 @@
                     ;p.muted: Check the prepared sources below, then send this message to your assistant:
                     ;label
                       ;span: Message for your assistant
-                      ;textarea(readonly "", rows "3"): Review the prepared sources for draft "{(trip title.session)}" (ID: {(tas-tape capture-id)}), then suggest cards and send them to Seer for me to review.
+                      ;textarea(readonly "", rows "3"): Review the prepared sources for draft "{(trip title.session)}" (ID: {(trip capture-id)}), then suggest cards and send them to Seer for me to review.
                     ==
                   ==
               ;+  (packet-panel packet.session ~)
@@ -4784,14 +4563,14 @@
             ==
             ;p: From: {(trip source.session)}
             ;p: Created by: {(trip created-by.session)}
-            ;p: Draft ID: {(tas-tape capture-id)}
+            ;p: Draft ID: {(trip capture-id)}
             ;+  (scope-learning-panel [%capture capture-id])
             ;form.inline(hx-confirm "Discard this draft and its remaining card suggestions? Approved cards stay in your library.", data-key-actions "")
               =method   "post"
               =action   "/apps/seer/actions/discard-capture"
               =hx-post  "/apps/seer/actions/discard-capture"
               ;input(type "hidden", name "proposals-digest", value (scow %ux (shax (jam proposals.session))));
-              ;input(type "hidden", name "capture", value (tas-tape capture-id));
+              ;input(type "hidden", name "capture", value (trip capture-id));
               ;button.danger(type "submit"): Discard draft
             ==
           ==
@@ -4817,12 +4596,12 @@
     =/  projection  (preview-json:effects preview 262.144)
     =/  conflict=?
       ?|(!=(%ok status.preview) !(projection-complete projection))
-    =/  proposal-tape=tape  (tas-tape proposal-id)
+    =/  proposal-tape=tape  (trip proposal-id)
     =/  destination=tape
       =/  parent  (~(get by stacks) stack.draft)
-      ?~  parent  (tas-tape stack.draft)
+      ?~  parent  (trip stack.draft)
       (stack-title u.parent)
-    ;article.proposal(data-key-item "proposal|{(tas-tape capture-id)}|{proposal-tape}", tabindex "-1")
+    ;article.proposal(data-key-item "proposal|{(trip capture-id)}|{proposal-tape}", tabindex "-1")
       ;div.proposal-head
         ;div.capture-copy
           ;h3: {(trip title.draft)}
@@ -4859,7 +4638,7 @@
             =method   "post"
             =action   "/apps/seer/actions/reject-proposal"
             =hx-post  "/apps/seer/actions/reject-proposal"
-            ;input(type "hidden", name "capture", value (tas-tape capture-id));
+            ;input(type "hidden", name "capture", value (trip capture-id));
             ;input(type "hidden", name "proposal", value proposal-tape);
             ;details.technical
               ;summary: Reason (optional)
@@ -4874,7 +4653,7 @@
             =method   "post"
             =action   "/apps/seer/actions/approve-proposal"
             =hx-post  "/apps/seer/actions/approve-proposal"
-            ;input(type "hidden", name "capture", value (tas-tape capture-id));
+            ;input(type "hidden", name "capture", value (trip capture-id));
             ;input(type "hidden", name "proposal", value proposal-tape);
             ;input(type "hidden", name "digest", value (scow %ux digest.preview));
             ;button(type "submit"): Add to {destination}
@@ -4886,7 +4665,7 @@
   ++  capture-history-row
     |=  [capture-id=@tas session=capture]
     ^-  manx
-    ;article.stack-row(data-key-item "capture-history|{(tas-tape capture-id)}", tabindex "-1")
+    ;article.stack-row(data-key-item "capture-history|{(trip capture-id)}", tabindex "-1")
       ;div.stack-link
         ;div.stack-name
           ;h3: {(trip title.session)}
@@ -4900,7 +4679,7 @@
             =method   "post"
             =action   "/apps/seer/actions/delete-capture"
             =hx-post  "/apps/seer/actions/delete-capture"
-            ;input(type "hidden", name "capture", value (tas-tape capture-id));
+            ;input(type "hidden", name "capture", value (trip capture-id));
             ;button.danger(type "submit"): Remove
           ==
         ==
@@ -4993,6 +4772,11 @@
       ==
     ==
   ::
+  ++  card-identity
+    |=  rev=review
+    ^-  tape
+    "{(scow %p who.rev)}|{(trip stack.rev)}|{(trip item.rev)}"
+  ::
   ++  review-card
     |=  [rev=review revision=@t]
     ^-  manx
@@ -5011,12 +4795,7 @@
     ?^  misaddressed
       ;div.empty: Grading this card would take another card of the same name out of the review queue, so it can't be graded.
     =/  current  u.maybe-item
-    =/  card-key=tape
-      ;:  weld
-        "{(scow %p who.rev)}|"
-        "{(tas-tape stack.rev)}|"
-        "{(tas-tape item.rev)}"
-      ==
+    =/  card-key=tape  (card-identity rev)
     =/  origin=tape
       ?:  =(who.rev our)
         (stack-title u.maybe-stack)
@@ -5031,7 +4810,7 @@
       ;article.review-card
         =data-review-card  ""
         =tabindex          "-1"
-        =data-key-item     "review|{(scow %p who.rev)}|{(tas-tape stack.rev)}|{(tas-tape item.rev)}"
+        =data-key-item     "review|{card-key}"
         =aria-label        (trip title.content.current)
         ;header.review-top
           ;div.review-origin
@@ -5047,16 +4826,22 @@
             ;span.flip-hide: Hide answer
             ;kbd.key-hint: space
           ==
-          ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.current))}
-          ;div.grade-row
-            ;+  (grade-form rev revision box.learn.current %again "Again" "1")
-            ;+  (grade-form rev revision box.learn.current %hard "Hard" "2")
-            ;+  (grade-form rev revision box.learn.current %good "Good" "3")
-            ;+  (grade-form rev revision box.learn.current %easy "Easy" "4")
-          ==
+          ;*  (review-answer rev revision current)
         ==
       ==
       ;+  (review-assistant rev "/apps/seer/review" 'review')
+    ==
+  ::
+  ++  review-answer
+    |=  [rev=review revision=@t =item]
+    ^-  marl
+    :~  ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.item))}
+        ;div.grade-row
+          ;+  (grade-form rev revision box.learn.item %again "Again" "1")
+          ;+  (grade-form rev revision box.learn.item %hard "Hard" "2")
+          ;+  (grade-form rev revision box.learn.item %good "Good" "3")
+          ;+  (grade-form rev revision box.learn.item %easy "Easy" "4")
+        ==
     ==
   ::
   ::  A card whose front holds cloze deletions. Until the learner asks for
@@ -5103,15 +4888,8 @@
                 ;kbd.key-hint: space
               ==
           ==
-        :~  ;a.flip-bar(href "/apps/seer/review", hx-push-url "false"): Hide answer
-            ;div.review-answer(dir "auto"): {(trip (clean-body:effects back.content.item))}
-            ;div.grade-row
-              ;+  (grade-form rev revision box.learn.item %again "Again" "1")
-              ;+  (grade-form rev revision box.learn.item %hard "Hard" "2")
-              ;+  (grade-form rev revision box.learn.item %good "Good" "3")
-              ;+  (grade-form rev revision box.learn.item %easy "Easy" "4")
-            ==
-        ==
+        :-  ;a.flip-bar(href "/apps/seer/review", hx-push-url "false"): Hide answer
+        (review-answer rev revision item)
       ==
       ;*  ?.  shown  ~
           [(review-assistant rev url (cat 3 'review/' revision)) ~]
@@ -5126,12 +4904,7 @@
     ?:  ?&(?=(~ available-models) ?=(~ rows))
       ;a.assistant-bar(href "/apps/seer/settings"): Ask about this card · Settings
     =/  waiting=?  (questions-waiting rows)
-    =/  card-key=tape
-      ;:  weld
-        "{(scow %p who.rev)}|"
-        "{(tas-tape stack.rev)}|"
-        "{(tas-tape item.rev)}"
-      ==
+    =/  card-key=tape  (card-identity rev)
     =/  attrs=mart
       :*  [%class "assistant"]
           [%data-persist "assist|{card-key}"]
@@ -5227,7 +5000,6 @@
     ==
   ::
   ++  login-panel
-    |=  return=@t
     ^-  manx
     =/  codex-request=(unit login-request)  (~(get by logins) %login-codex)
     =/  claude-request=(unit login-request)  (~(get by logins) %login-claude)
@@ -5242,47 +5014,38 @@
       ;div.account-list
         ;+  %:  poll-region
               "provider-codex"  "/apps/seer/settings"  (login-request-polling codex-request)
-              (login-provider %codex "Codex" codex-request return)
+              (login-provider %codex "Codex" codex-request)
             ==
         ;+  %:  poll-region
               "provider-claude"  "/apps/seer/settings"  (login-request-polling claude-request)
-              (login-provider %claude "Claude Code" claude-request return)
+              (login-provider %claude "Claude Code" claude-request)
             ==
       ==
     ==
   ::
   ++  login-provider
-    |=  $:  provider=ai-provider
-            label=tape
-            request=(unit login-request)
-            return=@t
-        ==
+    |=  [provider=ai-provider label=tape request=(unit login-request)]
     ^-  manx
     =/  account=(unit account-view)  (~(get by accounts) provider)
-    ?~  request  (login-idle-card provider label account return)
+    ?~  request  (login-account-card provider label account ~)
     =/  req=login-request  u.request
     ?-  status.req
         %pending
-      (login-status-card label req return "Starting sign-in on this ship…")
+      (login-status-card label req "Starting sign-in on this ship…")
         %working
-      %:  login-status-card
-        label
-        req
-        return
-        ?:  ?&(=('' user-code.req) =('' auth-url.req))
-          "Contacting the provider…"
-        "Completing sign-in…"
-      ==
+      %^  login-status-card  label  req
+      ?:  ?&(=('' user-code.req) =('' auth-url.req))
+        "Contacting the provider…"
+      "Completing sign-in…"
         %challenge
-      (login-challenge-card label req return)
+      (login-challenge-card label req)
         %done
-      ?~  account  (login-idle-card provider label ~ return)
-      (login-done-card provider label u.account req return)
+      ?~  account  (login-account-card provider label ~ ~)
+      (login-account-card provider label account request)
         %failed
-      (login-failed-card label req return)
+      (login-failed-card label req)
     ==
   ::
-  ::  poll the panel while the ship is still running a sign-in.
   ++  login-request-polling
     |=  request=(unit login-request)
     ^-  ?
@@ -5325,28 +5088,29 @@
           ;p.proposal-conflict: This ship can no longer renew the sign-in. Sign in again.
     ==
   ::
-  ++  login-idle-card
-    |=  [provider=ai-provider label=tape account=(unit account-view) return=@t]
+  ++  login-account-card
+    |=  [provider=ai-provider label=tape account=(unit account-view) done=(unit login-request)]
     ^-  manx
     ;article.panel.provider(data-key-item "login|{(trip provider)}", tabindex "-1")
       ;h3: {label}
       ;+  (account-summary provider account)
       ;+  ?~  account
-            (login-start-form provider %.n return)
+            (login-start-form provider %.n)
           (refresh-catalog-form provider)
       ;+  ?~  account  ;span.hidden;
           ;details.technical
             ;summary: Manage sign-in
             ;div.disclosure-body
-              ;+  (login-start-form provider %.y return)
-              ;+  (logout-form provider)
+              ;*  ?~  done
+                    ~[(login-start-form provider %.y) (logout-form provider)]
+                  ~[(logout-form provider) (login-cancel-form u.done "Dismiss")]
             ==
           ==
       ;+  (import-account-details provider label)
     ==
   ::
   ++  login-start-form
-    |=  [provider=ai-provider again=? return=@t]
+    |=  [provider=ai-provider again=?]
     ^-  manx
     =/  text=tape  ?:(again "Sign in again" "Sign in")
     ;form
@@ -5356,7 +5120,7 @@
       =hx-post  "/apps/seer/actions/request-login"
       =hx-swap  "outerHTML"
       ;input(type "hidden", name "provider", value (trip provider));
-      ;input(type "hidden", name "return", value (trip return));
+      ;input(type "hidden", name "return", value "settings");
       ;button(type "submit", aria-label "{text} · {(trip provider)}"): {text}
     ==
   ::
@@ -5370,7 +5134,6 @@
       =hx-post  "/apps/seer/actions/request-logout"
       =hx-swap  "outerHTML"
       ;input(type "hidden", name "provider", value (trip provider));
-      ;input(type "hidden", name "return", value "settings");
       ;button.secondary(type "submit"): Sign out on this ship
     ==
   ::
@@ -5384,7 +5147,6 @@
       =hx-post  "/apps/seer/actions/refresh-catalog"
       =hx-swap  "outerHTML"
       ;input(type "hidden", name "provider", value (trip provider));
-      ;input(type "hidden", name "return", value "settings");
       ;button.secondary(type "submit"): Refresh model list
     ==
   ::
@@ -5407,7 +5169,6 @@
         =hx-post  "/apps/seer/actions/import-account"
         =hx-swap  "outerHTML"
         ;input(type "hidden", name "provider", value (trip provider));
-        ;input(type "hidden", name "return", value "settings");
         ;label
           ;span: Credentials
           ;textarea(name "credentials", rows "4", required "", autocomplete "off", spellcheck "false");
@@ -5417,7 +5178,7 @@
     ==
   ::
   ++  login-cancel-form
-    |=  [req=login-request return=@t label=tape]
+    |=  [req=login-request label=tape]
     ^-  manx
     ;form
       =data-key-actions  ""
@@ -5426,39 +5187,17 @@
       =hx-post  "/apps/seer/actions/cancel-login"
       =hx-swap  "outerHTML"
       ;input(type "hidden", name "login-id", value (trip id.req));
-      ;input(type "hidden", name "return", value (trip return));
+      ;input(type "hidden", name "return", value "settings");
       ;button.secondary(type "submit"): {label}
     ==
   ::
   ++  login-status-card
-    |=  [label=tape req=login-request return=@t message=tape]
+    |=  [label=tape req=login-request message=tape]
     ^-  manx
     ;article.panel(data-key-item "login|{(trip provider.req)}", tabindex "-1")
       ;h3: {label}
       ;p.muted: {message}
-      ;+  (login-cancel-form req return "Cancel")
-    ==
-  ::
-  ++  login-done-card
-    |=  $:  provider=ai-provider
-            label=tape
-            account=account-view
-            req=login-request
-            return=@t
-        ==
-    ^-  manx
-    ;article.panel.provider(data-key-item "login|{(trip provider)}", tabindex "-1")
-      ;h3: {label}
-      ;+  (account-summary provider `account)
-      ;+  (refresh-catalog-form provider)
-      ;details.technical
-        ;summary: Manage sign-in
-        ;div.disclosure-body
-          ;+  (logout-form provider)
-          ;+  (login-cancel-form req return "Dismiss")
-        ==
-      ==
-      ;+  (import-account-details provider label)
+      ;+  (login-cancel-form req "Cancel")
     ==
   ::
   ++  login-failure-tape
@@ -5482,7 +5221,7 @@
     ==
   ::
   ++  login-failed-card
-    |=  [label=tape req=login-request return=@t]
+    |=  [label=tape req=login-request]
     ^-  manx
     ;article.panel(data-key-item "login|{(trip provider.req)}", tabindex "-1")
       ;h3: {label}
@@ -5494,34 +5233,39 @@
         =hx-post  "/apps/seer/actions/retry-login"
         =hx-swap  "outerHTML"
         ;input(type "hidden", name "login-id", value (trip id.req));
-        ;input(type "hidden", name "return", value (trip return));
+        ;input(type "hidden", name "return", value "settings");
         ;button(type "submit"): Try again
       ==
-      ;+  (login-cancel-form req return "Dismiss")
+      ;+  (login-cancel-form req "Dismiss")
     ==
   ::
   ++  login-challenge-card
-    |=  [label=tape req=login-request return=@t]
+    |=  [label=tape req=login-request]
     ^-  manx
     ?:  =(%claude provider.req)
-      (claude-login-challenge label req return)
-    (codex-login-challenge label req return)
+      (claude-login-challenge label req)
+    (codex-login-challenge label req)
+  ::
+  ++  login-link
+    |=  url=tape
+    ^-  manx
+    ;a.button.secondary
+      =data-key-actions  ""
+      =href    url
+      =target  "_blank"
+      =rel     "noopener noreferrer"
+      Open sign-in page
+    ==
   ::
   ::  device flow: the person enters the code on the provider's page and
   ::  the ship polls until the provider confirms.
   ++  codex-login-challenge
-    |=  [label=tape req=login-request return=@t]
+    |=  [label=tape req=login-request]
     ^-  manx
     ;article.panel(data-key-item "login|{(trip provider.req)}", tabindex "-1")
       ;h3: {label}
       ;p.muted: Open the sign-in page, enter this one-time code, and approve access. This ship finishes the sign-in once {label} confirms.
-      ;a.button.secondary
-        =data-key-actions  ""
-        =href    (trip auth-url.req)
-        =target  "_blank"
-        =rel     "noopener noreferrer"
-        Open sign-in page
-      ==
+      ;+  (login-link (trip auth-url.req))
       ;p.meta
         ;code: {(trip user-code.req)}
       ==
@@ -5532,19 +5276,14 @@
             ;+  ;/(".")
           ==
       ;p.muted: This page updates on its own.
-      ;+  (login-cancel-form req return "Cancel")
+      ;+  (login-cancel-form req "Cancel")
     ==
   ::
   ::  paste-back flow: the callback page shows code#state; the ship
   ::  checks the state and exchanges the code itself.
   ++  claude-login-challenge
-    |=  [label=tape req=login-request return=@t]
+    |=  [label=tape req=login-request]
     ^-  manx
-    =/  authorize-copy=tape
-      ;:  weld
-        "Open the sign-in page and authorize the account. "
-        "The page that follows shows a one-time code; paste it here to finish."
-      ==
     =/  code-attrs=mart
       :~  [%name "code"]
           [%id (weld "login-code-" (trip id.req))]
@@ -5556,14 +5295,8 @@
       ==
     ;article.panel(data-key-item "login|{(trip provider.req)}", tabindex "-1")
       ;h3: {label}
-      ;p.muted: {authorize-copy}
-      ;a.button.secondary
-        =data-key-actions  ""
-        =href    (trip auth-url.req)
-        =target  "_blank"
-        =rel     "noopener noreferrer"
-        Open sign-in page
-      ==
+      ;p.muted: Open the sign-in page and authorize the account. The page that follows shows a one-time code; paste it here to finish.
+      ;+  (login-link (trip auth-url.req))
       ;form
         =data-key-actions  ""
         =method   "post"
@@ -5571,14 +5304,14 @@
         =hx-post  "/apps/seer/actions/submit-login-code"
         =hx-swap  "outerHTML"
         ;input(type "hidden", name "login-id", value (trip id.req));
-        ;input(type "hidden", name "return", value (trip return));
+        ;input(type "hidden", name "return", value "settings");
         ;label
           ;span: One-time code
           ;+  [[%input code-attrs] ~]
         ==
         ;button(type "submit"): Complete sign-in
       ==
-      ;+  (login-cancel-form req return "Cancel")
+      ;+  (login-cancel-form req "Cancel")
     ==
   ::
   ++  grade-form
@@ -5600,8 +5333,8 @@
       =hx-disabled-elt  ".grade-row button"
       =data-grade       value
       ;input(type "hidden", name "owner", value (scow %p who.rev));
-      ;input(type "hidden", name "stack", value (tas-tape stack.rev));
-      ;input(type "hidden", name "item", value (tas-tape item.rev));
+      ;input(type "hidden", name "stack", value (trip stack.rev));
+      ;input(type "hidden", name "item", value (trip item.rev));
       ;input(type "hidden", name "head-revision", value (trip revision));
       ;input(type "hidden", name "answer", value value);
       ;button(type "submit", class (weld "grade-btn grade-" value))
@@ -5665,7 +5398,7 @@
   ++  stack-ink
     |=  [owner=@p name=@tas]
     ^-  tape
-    =/  bytes  "{(scow %p owner)}/{(tas-tape name)}"
+    =/  bytes  "{(scow %p owner)}/{(trip name)}"
     =/  hash=@  14.695.981.039.346.656.037
     |-  ^-  tape
     ?~  bytes
@@ -5689,7 +5422,7 @@
     =/  count=@ud  ~(wyt by items.stack)
     =/  due  (fall (~(get by due-by-stack) [owner name]) 0)
     ;article.pile(data-ink (stack-ink owner name))
-      ;a.stack-link(href (stack-url owner name), data-key-item "stack|{(scow %p owner)}|{(tas-tape name)}")
+      ;a.stack-link(href (stack-url owner name), data-key-item "stack|{(scow %p owner)}|{(trip name)}")
         ;div.stack-name
           ;h2(dir "auto"): {(stack-title stack)}
           ;+  (stack-facts count due owner)
@@ -5730,7 +5463,7 @@
         ==
         ;div.stack-tools
           ;+  (stack-actions owner name has-cards)
-          ;details.stack-menu(data-persist "options|{(scow %p owner)}|{(tas-tape name)}")
+          ;details.stack-menu(data-persist "options|{(scow %p owner)}|{(trip name)}")
             ;summary.button.secondary: More
             ;div.stack-options
               ;+  ?.  =(owner our)  ;span.hidden;
@@ -5759,7 +5492,7 @@
         =method   "post"
         =action   "/apps/seer/actions/review-stack"
         =hx-post  "/apps/seer/actions/review-stack"
-        ;input(type "hidden", name "stack", value (tas-tape name));
+        ;input(type "hidden", name "stack", value (trip name));
         ;button(type "submit"): Review
       ==
     ;form.inline
@@ -5767,7 +5500,7 @@
       =action   "/apps/seer/actions/copy-stack"
       =hx-post  "/apps/seer/actions/copy-stack"
       ;input(type "hidden", name "owner", value (scow %p owner));
-      ;input(type "hidden", name "stack", value (tas-tape name));
+      ;input(type "hidden", name "stack", value (trip name));
       ;button(type "submit"): Copy stack
     ==
   ::
@@ -5808,20 +5541,7 @@
     =/  rows=(list [pax=path entry=shared-entry])  ~(tap by shared)
     =/  count=@ud  (lent rows)
     =/  owner-tape=tape  (scow %p owner)
-    =/  stack-tape=tape  (tas-tape stack-name)
-    =/  empty-copy=tape
-      ;:  weld
-        "Nothing shared yet. Share a desk-first path like "
-        "/base/doc/notes/md."
-      ==
-    =/  path-attrs=mart
-      :~  [%name "path"]
-          [%maxlength "2048"]
-          [%placeholder "/base/doc/notes/md"]
-          [%autocomplete "off"]
-          [%autocapitalize "none"]
-          [%spellcheck "false"]
-      ==
+    =/  stack-tape=tape  (trip stack-name)
     ;details.context-panel.shared-panel
       ;summary.context-summary
         ;span.context-summary-copy
@@ -5832,7 +5552,7 @@
       ==
       ;div.context-body
         ;+  ?~  rows
-              ;p.context-empty: {empty-copy}
+              ;p.context-empty: Nothing shared yet. Share a desk-first path like /base/doc/notes/md.
             ;ul.clay-browse
               ;*  %+  turn  rows
                   |=  [pax=path entry=shared-entry]
@@ -5858,7 +5578,7 @@
           ;input(type "hidden", name "stack", value stack-tape);
           ;label
             ;span: desk-first path
-            ;+  [[%input path-attrs] ~]
+            ;input(name "path", maxlength "2048", placeholder "/base/doc/notes/md", autocomplete "off", autocapitalize "none", spellcheck "false");
           ==
           ;button(type "submit"): Share publicly
         ==
@@ -5913,7 +5633,7 @@
     =/  stack-attrs=mart
       :~  [%name "stack"]
           [%required ""]
-          [%pattern "[a-z][a-z0-9\\-]*"]
+          [%pattern "[a-z0-9][a-z0-9\\-]*"]
           [%placeholder "urbit-basics"]
           [%autocomplete "off"]
           [%autocapitalize "none"]
@@ -5952,7 +5672,7 @@
       =method   "post"
       =action   "/apps/seer/actions/new-item"
       =hx-post  "/apps/seer/actions/new-item"
-      ;input(type "hidden", name "stack", value (tas-tape name));
+      ;input(type "hidden", name "stack", value (trip name));
       ;label
         ;span: Front
         ;textarea(name "front", required "");
@@ -5996,19 +5716,14 @@
       =action     "/apps/seer/actions/delete-stack"
       =hx-post    "/apps/seer/actions/delete-stack"
       ;*  (version-fields [%stack our %root name])
-      ;input(type "hidden", name "stack", value (tas-tape name));
+      ;input(type "hidden", name "stack", value (trip name));
       ;button.danger(type "submit"): Delete stack
     ==
   ::
   ++  item-row
     |=  [owner=@p stack-name=@tas item-name=@tas =item history=(list [@tas card-question])]
     ^-  manx
-    =/  card-key=tape
-      ;:  weld
-        "{(scow %p owner)}|"
-        "{(tas-tape stack-name)}|"
-        "{(tas-tape item-name)}"
-      ==
+    =/  card-key=tape  (card-identity owner stack-name item-name)
     ;details.item
       =name          "inspector"
       =data-persist  "card|{card-key}"
@@ -6064,29 +5779,12 @@
     =/  rows
       (ordered-contexts (~(get ja panel-sources) [%stack owner stack-name card]))
     =/  scope-key=tape
-      ?~(card "stack" "card|{(tas-tape u.card)}")
+      ?~(card "stack" "card|{(trip u.card)}")
     =/  persist-key=tape
-      "context|{(scow %p owner)}|{(tas-tape stack-name)}|{scope-key}"
-    ;details.context-panel
-      =data-persist  persist-key
-      ;*  (context-panel-body owner stack-name card rows)
-    ==
-  ::
-  ++  context-panel-body
-    |=  $:  owner=@p
-            stack-name=@tas
-            card=(unit @tas)
-            rows=(list [@tas context-source])
-        ==
-    ^-  (list manx)
+      "context|{(scow %p owner)}|{(trip stack-name)}|{scope-key}"
     =/  card-scope=?  ?=(^ card)
     =/  count=@ud  (lent rows)
     =/  panel-title=tape  ?:(card-scope "Card sources" "Stack sources")
-    =/  empty-copy=tape
-      ;:  weld
-        "Add a note, file, or web page "
-        "for the assistant to use as a reference."
-      ==
     =/  source-word=tape  ?:(=(count 1) "source" "sources")
     =/  attached=(set @t)
       %-  silt
@@ -6094,7 +5792,8 @@
       |=  [context-id=@tas source=context-source]
       ^-  @t
       locator.source
-    :~
+    ;details.context-panel
+      =data-persist  persist-key
       ;summary.context-summary
         ;span.context-summary-copy
           ;span.context-title: {panel-title}
@@ -6104,7 +5803,7 @@
       ;div.context-body
         ;+
         ?~  rows
-          ;p.context-empty: {empty-copy}
+          ;p.context-empty: Add a note, file, or web page for the assistant to use as a reference.
         %:  poll-region
           "sources-{(scow %ux (sham [owner stack-name card]))}"
           (stack-url owner stack-name)
@@ -6130,11 +5829,7 @@
       ?.  =(%listing coverage.u.snap)  ~
       =/  body  (context-body:seer source evidence)
       ?~(body ~ (manifest-members u.body))
-    =/  context-tape=tape  (tas-tape context-id)
-    =/  gone-copy=tape  "Original file removed. Saved copy available."
-    =/  stale-copy=tape  "Files have changed. Refresh to check for updates."
-    =/  remove-confirm=tape  "Remove this source from future requests?"
-    =/  remove-label=tape  "Remove {(trip label.source)}"
+    =/  context-tape=tape  (trip context-id)
     ;article.context-source
       ;div.context-source-copy
         ;div.context-source-head
@@ -6152,8 +5847,8 @@
         ;+  =/  badge  (~(get by stale) context-id)
             ?~  badge  ;span.hidden;
             ?:  =(%gone u.badge)
-              ;span.context-stale(data-stale "gone"): {gone-copy}
-            ;span.context-stale(data-stale "stale"): {stale-copy}
+              ;span.context-stale(data-stale "gone"): Original file removed. Saved copy available.
+            ;span.context-stale(data-stale "stale"): Files have changed. Refresh to check for updates.
         ;+
         ?:  ?&  =(%failed status.source)
                 !=(0 (met 3 error.source))
@@ -6192,13 +5887,13 @@
               ;button.secondary(type "submit"): Refresh
             ==
         ;form.inline
-          =hx-confirm  remove-confirm
+          =hx-confirm  "Remove this source from future requests?"
           =method      "post"
           =action      "/apps/seer/actions/remove-context-source"
           =hx-post     "/apps/seer/actions/remove-context-source"
           ;input(type "hidden", name "context-id", value context-tape);
           ;*  (context-return-fields scope.source)
-          ;button.secondary(type "submit", aria-label remove-label): Remove
+          ;button.secondary(type "submit", aria-label "Remove {(trip label.source)}"): Remove
         ==
       ==
     ==
@@ -6247,7 +5942,7 @@
     |=  [source=context-source attached=(set @t) member=@t loc=@t]
     ^-  manx
     ?>  ?=(%stack -.scope.source)
-    =/  card-value=tape  ?~(card.scope.source "" (tas-tape u.card.scope.source))
+    =/  card-value=tape  ?~(card.scope.source "" (trip u.card.scope.source))
     ;div.context-member
       ;span.context-member-path: {(trip member)}
       ;+  ?:  (~(has in attached) loc)
@@ -6256,8 +5951,7 @@
             =method   "post"
             =action   "/apps/seer/actions/add-context-source"
             =hx-post  "/apps/seer/actions/add-context-source"
-            ;input(type "hidden", name "owner", value (scow %p owner.scope.source));
-            ;input(type "hidden", name "stack", value (tas-tape stack.scope.source));
+            ;*  (context-return-fields scope.source)
             ;input(type "hidden", name "card", value card-value);
             ;input(type "hidden", name "kind", value "clay");
             ;input(type "hidden", name "locator", value (trip loc));
@@ -6271,12 +5965,7 @@
     ==
   ::
   ++  clay-picker-block
-    |=  $:  card=(unit @tas)
-            clay-active=?
-            page-base=tape
-            owner=@p
-            stack-name=@tas
-        ==
+    |=  [card=(unit @tas) page-base=tape owner=@p stack-name=@tas]
     ^-  manx
     ?^  card  ;span.hidden;
     =/  sel-desk=@t
@@ -6294,14 +5983,6 @@
       `@t`i.t.u.segs
     =/  q-val=tape
       ?:(?=(%stack-browse -.page) (trip q.page) "")
-    =/  search-attrs=mart
-      :~  [%name "q"]
-          [%value q-val]
-          [%placeholder "type to filter"]
-          [%autocomplete "off"]
-          [%autocapitalize "none"]
-          [%spellcheck "false"]
-      ==
     ;div.clay-picker
       =data-clay-picker  ""
       ;form.clay-search
@@ -6327,7 +6008,7 @@
         ==
         ;label
           ;span: search
-          ;+  [[%input search-attrs] ~]
+          ;input(name "q", value q-val, placeholder "type to filter", autocomplete "off", autocapitalize "none", spellcheck "false");
         ==
         ;noscript
           ;button.secondary(type "submit"): Load files
@@ -6335,44 +6016,40 @@
       ==
       ;div#clay-results-box
         ;+  ?~  picker  ;span.hidden;
-            (clay-results our page-base [dek total files]:u.picker)
+            (clay-results our page-base u.picker)
       ==
-      ;+  (remote-clay-panel clay-active page-base owner stack-name)
+      ;+  (remote-clay-panel page-base owner stack-name)
+    ==
+  ::
+  ++  clay-link
+    |=  [page-base=tape loc=tape label=tape]
+    ^-  manx
+    ;a.clay-file
+      =href          "{page-base}?pick={loc}"
+      =data-locator  loc
+      =hx-boost      "false"
+      ;+  ;/  label
     ==
   ::
   ++  remote-clay-panel
-    |=  [clay-active=? page-base=tape owner=@p stack-name=@tas]
+    |=  [page-base=tape owner=@p stack-name=@tas]
     ^-  manx
-    =/  remote-value=tape
-      ?:  &(clay-active ?=(%stack-browse -.page))
-        (trip remote.page)
-      ""
+    =/  remote-value=tape  ?:(?=(%stack-browse -.page) (trip remote.page) "")
     =/  rship=(unit @p)
       ?:  =("" remote-value)  ~
       (slaw %p (crip remote-value))
     =/  unreachable-copy=tape
-      ;:  weld
-        "{remote-value} shares nothing there, or it could not "
-        "be reached. Try again in a moment."
-      ==
-    =/  ship-attrs=mart
-      :~  [%name "ship"]
-          [%value remote-value]
-          [%placeholder "~sampel-palnet"]
-          [%autocomplete "off"]
-          [%autocapitalize "none"]
-          [%spellcheck "false"]
-      ==
+      "{remote-value} shares nothing there, or it could not be reached. Try again in a moment."
     ;div.clay-remote
       ;form.inline
         =method   "post"
         =action   "/apps/seer/actions/browse-remote-manifest"
         =hx-post  "/apps/seer/actions/browse-remote-manifest"
         ;input(type "hidden", name "owner", value (scow %p owner));
-        ;input(type "hidden", name "stack", value (tas-tape stack-name));
+        ;input(type "hidden", name "stack", value (trip stack-name));
         ;label
           ;span: another ship's shared files
-          ;+  [[%input ship-attrs] ~]
+          ;input(name "ship", value remote-value, placeholder "~sampel-palnet", autocomplete "off", autocapitalize "none", spellcheck "false");
         ==
         ;button.secondary(type "submit"): Browse ship
       ==
@@ -6399,12 +6076,7 @@
                 ^-  manx
                 =/  loc=tape  "/{remote-value}{(spud pax)}"
                 ;li
-                  ;a.clay-file
-                    =href          "{page-base}?pick={loc}"
-                    =data-locator  loc
-                    =hx-boost      "false"
-                    ;+  ;/  (trip label)
-                  ==
+                  ;+  (clay-link page-base loc (trip label))
                 ==
           ==
     ==
@@ -6412,32 +6084,15 @@
   ++  context-source-form
     |=  [owner=@p stack-name=@tas card=(unit @tas)]
     ^-  manx
-    =/  card-value=tape  ?~(card "" (tas-tape u.card))
-    =/  clay-active=?
-      ?&  ?=(%stack-browse -.page)
-          ?=(~ card)
-          =(owner owner.page)
-          =(stack-name name.page)
-      ==
+    =/  card-value=tape  ?~(card "" (trip u.card))
+    =/  clay-active=?  ?&(?=(%stack-browse -.page) ?=(~ card))
     =/  pick-value=tape
       ?:  &(clay-active ?=(%stack-browse -.page))
         (trip pick.page)
       ""
-    =/  page-base=tape
-      "/apps/seer/stack/{(trip (scot %p owner))}/{(tas-tape stack-name)}"
+    =/  page-base=tape  (stack-url owner stack-name)
     =/  clay-example=tape
       "/{(trip (scot %p our))}/base/gen/hood/hi/hoon"
-    =/  owner-tape=tape  (scow %p owner)
-    =/  stack-tape=tape  (tas-tape stack-name)
-    =/  note-attrs=mart
-      :~  [%name "content"]
-          [%maxlength "131072"]
-          :-  %placeholder
-          ;:  weld
-            "Paste the notes or reference text "
-            "the assistant should use."
-          ==
-      ==
     =/  locator-attrs=mart
       :~  [%name "locator"]
           [%maxlength "2048"]
@@ -6453,43 +6108,19 @@
         ".xml,.hoon,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.go,.toml,"
         ".yaml,.yml,text/*,application/json"
       ==
-    =/  file-attrs=mart
-      :~  [%type "file"]
-          [%data-context-file ""]
-          [%disabled ""]
-          [%accept accept-types]
+    =/  attrs=mart
+      :*  [%class "context-add"]
+          ?:(clay-active [[%open ""] ~] ~)
       ==
-    =/  hidden-locator-attrs=mart
-      :~  [%type "hidden"]
-          [%name "locator"]
-          [%disabled ""]
-          [%data-context-file-locator ""]
-      ==
-    =/  hidden-content-attrs=mart
-      :~  [%name "content"]
-          [%hidden ""]
-          [%disabled ""]
-          [%data-context-file-content ""]
-      ==
-    =/  web-attrs=mart
-      :~  [%type "url"]
-          [%name "web-locator"]
-          [%maxlength "2048"]
-          [%placeholder "https://example.com/reference"]
-      ==
-    =/  web-copy=tape
-      ;:  weld
-        "This ship fetches readable text from the page "
-        "and stores the snapshot."
-      ==
-    =/  form-body=manx
+    :-  [%details attrs]
+    :~
+      ;summary: Add source
       ;form.context-form
         =data-context-form  ""
         =method             "post"
         =action             "/apps/seer/actions/add-context-source"
         =hx-post            "/apps/seer/actions/add-context-source"
-        ;input(type "hidden", name "owner", value owner-tape);
-        ;input(type "hidden", name "stack", value stack-tape);
+        ;*  (context-return-fields [%stack owner stack-name card])
         ;input(type "hidden", name "card", value card-value);
         ;div.context-type-row
           ;label
@@ -6516,7 +6147,7 @@
         ;div.context-fields(data-context-kind "note")
           ;label
             ;span: context
-            ;+  [[%textarea note-attrs] ~]
+            ;textarea(name "content", maxlength "131072", placeholder "Paste the notes or reference text the assistant should use.");
           ==
         ==
         ;div.context-fields
@@ -6528,14 +6159,9 @@
           ;+  ?~  recents  ;span.hidden;
               ;div.clay-recents
                 ;*  %+  turn  recents
-                    |=  loc=@t
-                    ^-  manx
-                    ;a.clay-file
-                      =href          "{page-base}?pick={(trip loc)}"
-                      =data-locator  (trip loc)
-                      =hx-boost      "false"
-                      ;+  ;/  (trip loc)
-                    ==
+                    |=  recent=@t
+                    =/  loc  (trip recent)
+                    (clay-link page-base loc loc)
               ==
           ;p.muted: Attach a text file from any desk on this ship.
         ==
@@ -6544,33 +6170,23 @@
           =hidden             ""
           ;label.context-file-input
             ;span: local text file · 128 KB max
-            ;+  [[%input file-attrs] ~]
+            ;input(type "file", data-context-file "", disabled "", accept accept-types);
             ;span(data-context-file-status "", aria-live "polite");
           ==
-          ;+  [[%input hidden-locator-attrs] ~]
-          ;+  [[%textarea hidden-content-attrs] ~]
+          ;input(type "hidden", name "locator", disabled "", data-context-file-locator "");
+          ;textarea(name "content", hidden "", disabled "", data-context-file-content "");
         ==
         ;div.context-fields
           =data-context-kind  "web"
           ;label
             ;span: public URL
-            ;+  [[%input web-attrs] ~]
+            ;input(type "url", name "web-locator", maxlength "2048", placeholder "https://example.com/reference");
           ==
-          ;p.muted: {web-copy}
+          ;p.muted: This ship fetches readable text from the page and stores the snapshot.
         ==
         ;button(type "submit", data-context-submit ""): Add source
       ==
-    ?:  clay-active
-      ;details.context-add
-        =open  ""
-        ;summary: Add source
-        ;+  form-body
-        ;+  (clay-picker-block card clay-active page-base owner stack-name)
-      ==
-    ;details.context-add
-      ;summary: Add source
-      ;+  form-body
-      ;+  (clay-picker-block card clay-active page-base owner stack-name)
+      (clay-picker-block card page-base owner stack-name)
     ==
   ::
   ++  question-panel
@@ -6586,7 +6202,7 @@
       :~  [%name "question"]
           [%required ""]
           [%placeholder "Ask about this card…"]
-          [%id "ask-{(scow %p owner)}|{(tas-tape stack-name)}|{(tas-tape item-name)}"]
+          [%id "ask-{(scow %p owner)}|{(trip stack-name)}|{(trip item-name)}"]
           [%hx-preserve "true"]
       ==
     ;section.ai-card
@@ -6617,8 +6233,8 @@
         =hx-swap  "outerHTML"
         ;*  (version-fields [%card owner stack-name item-name])
         ;input(type "hidden", name "owner", value (scow %p owner));
-        ;input(type "hidden", name "stack", value (tas-tape stack-name));
-        ;input(type "hidden", name "item", value (tas-tape item-name));
+        ;input(type "hidden", name "stack", value (trip stack-name));
+        ;input(type "hidden", name "item", value (trip item-name));
         ;input(type "hidden", name "return", value (trip return));
         ;+  %-  context-picker
             %-  ordered-contexts
@@ -6658,7 +6274,6 @@
     ^-  manx
     ?~  rows
       ;div.hidden;
-    =/  count=@ud  (lent rows)
     ;fieldset.context-picker
       ;legend: Sources to include
       ;div.context-choice-list
@@ -6670,7 +6285,7 @@
           ?~(card.scope.source "stack" "card")
         =/  choice-attrs=mart
           :~  [%type "checkbox"]
-              [%name (weld "context-" (tas-tape context-id))]
+              [%name (weld "context-" (trip context-id))]
               [%value "1"]
               [%checked ""]
           ==
@@ -6686,29 +6301,19 @@
   ++  question-row
     |=  [question-id=@tas job=card-question return=@t]
     ^-  manx
-    =/  active=?
-      ?|  =(%pending status.job)
-          =(%working status.job)
-      ==
     =/  packet=(unit context-packet)
       ?~  packet.job  ~
       (~(get by packets.evidence) u.packet.job)
     =/  context-count=@ud  ?~(packet 0 (lent entries.u.packet))
-    =/  question-tape=tape  (tas-tape question-id)
     =/  context-meta=tape
       ?:  =(context-count 0)  ""
       ?:  =(context-count 1)
         " · 1 source"
       " · {(scow %ud context-count)} sources"
-    =/  head-meta=tape
-      ;:  weld
-        "{(trip label.profile.job)}"
-        context-meta
-      ==
     ;article
       =class  "ai-turn"
       ;div.ai-head
-        ;div.meta: {head-meta}
+        ;div.meta: {(trip label.profile.job)}{context-meta}
         ;+  ?.  =(%failed status.job)  ;span.hidden;
             ;span.proposal-conflict: Needs attention
       ==
@@ -6748,6 +6353,20 @@
             ==
           ==
         %failed
+          =/  question-action
+            |=  [url=tape button=manx]
+            ^-  manx
+            ;form.inline
+              =method   "post"
+              =action   url
+              =hx-post  url
+              =hx-swap  "outerHTML"
+              ;input(type "hidden", name "question-id", value (trip question-id));
+              ;input(type "hidden", name "owner", value (scow %p owner.job));
+              ;input(type "hidden", name "stack", value (trip stack.job));
+              ;input(type "hidden", name "return", value (trip return));
+              ;+  button
+            ==
           ;div
             ;details.technical
               ;summary: Error details
@@ -6757,28 +6376,10 @@
                 ;p.muted: Check the request activity before trying again. A second request may incur another charge.
             ;div.item-actions
               ;+  ?:  =('evidence-purged' response.job)  ;span.hidden;
-                  ;form.inline
-                    =method   "post"
-                    =action   "/apps/seer/actions/retry-card-question"
-                    =hx-post  "/apps/seer/actions/retry-card-question"
-                    =hx-swap  "outerHTML"
-                    ;input(type "hidden", name "question-id", value question-tape);
-                    ;input(type "hidden", name "owner", value (scow %p owner.job));
-                    ;input(type "hidden", name "stack", value (tas-tape stack.job));
-                    ;input(type "hidden", name "return", value (trip return));
-                    ;button.secondary(type "submit"): Try again
-                  ==
-              ;form.inline
-                =method   "post"
-                =action   "/apps/seer/actions/delete-card-question"
-                =hx-post  "/apps/seer/actions/delete-card-question"
-                =hx-swap  "outerHTML"
-                ;input(type "hidden", name "question-id", value question-tape);
-                ;input(type "hidden", name "owner", value (scow %p owner.job));
-                ;input(type "hidden", name "stack", value (tas-tape stack.job));
-                ;input(type "hidden", name "return", value (trip return));
-                ;button.danger(type "submit"): Dismiss
-              ==
+                  %+  question-action  "/apps/seer/actions/retry-card-question"
+                  ;button.secondary(type "submit"): Try again
+              ;+  %+  question-action  "/apps/seer/actions/delete-card-question"
+                  ;button.danger(type "submit"): Dismiss
             ==
           ==
       ==
@@ -6810,11 +6411,9 @@
   ++  contexts-waiting
     |=  rows=(list [@tas context-source])
     ^-  ?
-    ?~  rows  %.n
-    ?|  =(%pending status.+.i.rows)
-        =(%working status.+.i.rows)
-        $(rows t.rows)
-    ==
+    %+  lien  rows
+    |=  [@tas source=context-source]
+    ?=(?(%pending %working) status.source)
   ::
   ++  context-kind-name
     |=  kind=context-kind
@@ -6854,7 +6453,7 @@
       ;*  %+  turn  available-models
           |=  [model-id=@tas profile=assistant-model]
           ;option
-            =value  (tas-tape model-id)
+            =value  (trip model-id)
             =title  (trip description.profile)
             ;+  ;/  (model-option-label profile)
           ==
@@ -6895,11 +6494,9 @@
   ++  questions-waiting
     |=  rows=(list [@tas card-question])
     ^-  ?
-    ?~  rows  %.n
-    ?|  =(%pending status.+.i.rows)
-        =(%working status.+.i.rows)
-        $(rows t.rows)
-    ==
+    %+  lien  rows
+    |=  [@tas job=card-question]
+    ?=(?(%pending %working) status.job)
   ::
   ++  item-actions
     |=  [owner=@p stack-name=@tas item-name=@tas]
@@ -6913,8 +6510,8 @@
         =method   "post"
         =action   "/apps/seer/actions/raise-item"
         =hx-post  "/apps/seer/actions/raise-item"
-        ;input(type "hidden", name "stack", value (tas-tape stack-name));
-        ;input(type "hidden", name "item", value (tas-tape item-name));
+        ;input(type "hidden", name "stack", value (trip stack-name));
+        ;input(type "hidden", name "item", value (trip item-name));
         ;button.secondary(type "submit"): Review next
       ==
       ;form.inline(hx-confirm "Delete this card?")
@@ -6922,8 +6519,8 @@
         =action     "/apps/seer/actions/delete-item"
         =hx-post    "/apps/seer/actions/delete-item"
         ;*  (version-fields [%card owner stack-name item-name])
-        ;input(type "hidden", name "stack", value (tas-tape stack-name));
-        ;input(type "hidden", name "item", value (tas-tape item-name));
+        ;input(type "hidden", name "stack", value (trip stack-name));
+        ;input(type "hidden", name "item", value (trip item-name));
         ;button.danger(type "submit"): Delete
       ==
     ==
@@ -6939,17 +6536,8 @@
     |=  =stack
     ^-  tape
     ?.  ?=(%.y -.info.stack)
-      (tas-tape name.stack)
+      (trip name.stack)
     (trip title.p.info.stack)
   ::
-  ++  tas-tape
-    |=  value=@tas
-    ^-  tape
-    (trip value)
-  ::
-  ++  stack-url
-    |=  [owner=@p name=@tas]
-    ^-  tape
-    "/apps/seer/stack/{(scow %p owner)}/{(tas-tape name)}"
   --
 --

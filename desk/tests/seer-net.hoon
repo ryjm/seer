@@ -1,13 +1,8 @@
 ::  tests for /lib/seer-net: destination policy, redirects, provider
 ::  response codecs, html extraction, and lenient json recovery.
 ::
-/-  *seer
 /+  *test, net=seer-net
 |%
-++  json-object
-  |=  fields=(list [@t json])
-  ^-  json
-  (pairs:enjs:format fields)
 ::  +sse: one data line per event, blank-line separated, as a provider streams it
 ::
 ++  sse
@@ -19,23 +14,23 @@
 ++  message-item
   |=  texts=(list @t)
   ^-  json
-  %-  json-object
+  %-  pairs:enjs:format
   :~  ['type' s+'response.output_item.done']
       :-  'item'
-      %-  json-object
+      %-  pairs:enjs:format
       :~  ['type' s+'message']
-          ['content' a+(turn texts |=(text=@t (json-object ~[['type' s+'output_text'] ['text' s+text]])))]
+          ['content' a+(turn texts |=(text=@t (pairs:enjs:format ~[['type' s+'output_text'] ['text' s+text]])))]
       ==
   ==
 ++  completed-event
   |=  [input=@ud output=@ud]
   ^-  json
-  %-  json-object
+  %-  pairs:enjs:format
   :~  ['type' s+'response.completed']
       :-  'response'
-      %-  json-object
+      %-  pairs:enjs:format
       :~  :-  'usage'
-          (json-object ~[['input_tokens' (numb:enjs:format input)] ['output_tokens' (numb:enjs:format output)]])
+          (pairs:enjs:format ~[['input_tokens' (numb:enjs:format input)] ['output_tokens' (numb:enjs:format output)]])
       ==
   ==
 ::
@@ -81,7 +76,7 @@
   ^-  tang
   =/  body
     %-  sse
-    :~  (json-object ~[['type' s+'response.created']])
+    :~  (pairs:enjs:format ~[['type' s+'response.created']])
         (message-item ~['Hello, ' 'world'])
         (message-item ~['!'])
         (completed-event 10 5)
@@ -98,20 +93,20 @@
     ==
   =/  tool
     %-  sse
-    :~  (json-object ~[['type' s+'response.output_item.done'] ['item' (json-object ~[['type' s+'function_call'] ['name' s+'run']])]])
+    :~  (pairs:enjs:format ~[['type' s+'response.output_item.done'] ['item' (pairs:enjs:format ~[['type' s+'function_call'] ['name' s+'run']])]])
         (message-item ~['text'])
         (completed-event 1 1)
     ==
   =/  failed
     %-  sse
     :~  (message-item ~['partial'])
-        (json-object ~[['type' s+'response.failed'] ['response' (json-object ~[['error' (json-object ~[['message' s+'rate limited']])]])]])
+        (pairs:enjs:format ~[['type' s+'response.failed'] ['response' (pairs:enjs:format ~[['error' (pairs:enjs:format ~[['message' s+'rate limited']])]])]])
     ==
   =/  refused
     %-  sse
-    :~  %-  json-object
+    :~  %-  pairs:enjs:format
         :~  ['type' s+'response.output_item.done']
-            ['item' (json-object ~[['type' s+'message'] ['content' a+~[(json-object ~[['type' s+'refusal'] ['refusal' s+'no']])]]])]
+            ['item' (pairs:enjs:format ~[['type' s+'message'] ['content' a+~[(pairs:enjs:format ~[['type' s+'refusal'] ['refusal' s+'no']])]]])]
         ==
         (completed-event 1 1)
     ==
@@ -143,27 +138,55 @@
     (expect-eq !>(`'no completion') !>(text.truncated))
   ==
 ::
+++  test-provider-usage
+  ^-  tang
+  =/  check
+    |=  [fields=(list [@t json]) expected=(unit @ud)]
+    ^-  tang
+    =/  done  (pairs:enjs:format ~[['type' s+'response.completed'] ['response' (pairs:enjs:format fields)]])
+    =/  stream  (sse ~[(message-item ~['Hello']) done])
+    =/  reply
+      %-  en:json:html
+      %-  pairs:enjs:format
+      :*  ['type' s+'message']
+          ['content' a+~[(pairs:enjs:format ~[['type' s+'text'] ['text' s+'Hello']])]]
+          ['stop_reason' s+'end_turn']
+          fields
+      ==
+    ;:  weld
+      (expect-eq !>(expected) !>(usage:(responses-result:net (sse-events:net stream))))
+      (expect-eq !>(expected) !>(usage:(messages-result:net reply)))
+    ==
+  ;:  weld
+    (check ~[['usage' (pairs:enjs:format ~[['input_tokens' n+'0'] ['output_tokens' n+'0']])]] `0)
+    (check ~[['usage' (pairs:enjs:format ~[['total_tokens' n+'0'] ['input_tokens' n+'3']])]] `0)
+    (check ~[['usage' (pairs:enjs:format ~[['output_tokens' n+'4']])]] `4)
+    (check ~[['usage' (pairs:enjs:format ~[['input_tokens' s+'0']])]] ~)
+    (check ~[['usage' (pairs:enjs:format ~)]] ~)
+    (check ~ ~)
+  ==
+::
 ++  test-tool-calls-beside-answers
   ^-  tang
   =/  answer  '{"answer":"yes","citations":[]}'
   =/  message  (message-item ~[answer])
-  =/  call  (json-object ~[['type' s+'web_search_call']])
+  =/  call  (pairs:enjs:format ~[['type' s+'web_search_call']])
   =/  streamed
     |=  kind=@t
-    =/  event  (json-object ~[['type' s+kind] ['item' call]])
+    =/  event  (pairs:enjs:format ~[['type' s+kind] ['item' call]])
     tool-call:(responses-result:net ~[event message (completed-event 1 1)])
   =/  summary
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['type' s+'response.completed']
-        ['response' (json-object ~[['output' a+~[call]]])]
+        ['response' (pairs:enjs:format ~[['output' a+~[call]]])]
     ==
   =/  claude
     |=  kind=@t
-    =/  text  (json-object ~[['type' s+'text'] ['text' s+answer]])
-    =/  block  (json-object ~[['type' s+kind]])
+    =/  text  (pairs:enjs:format ~[['type' s+'text'] ['text' s+answer]])
+    =/  block  (pairs:enjs:format ~[['type' s+kind]])
     =/  body
       %-  en:json:html
-      (json-object ~[['type' s+'message'] ['content' a+~[block text]] ['stop_reason' s+'end_turn']])
+      (pairs:enjs:format ~[['type' s+'message'] ['content' a+~[block text]] ['stop_reason' s+'end_turn']])
     tool-call:(messages-result:net body)
   ;:  weld
     (expect-eq !>(%.y) !>((streamed 'response.output_item.added')))
@@ -178,24 +201,24 @@
   ^-  tang
   =/  reply
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['type' s+'message']
-        ['content' a+~[(json-object ~[['type' s+'text'] ['text' s+'Hello ']]) (json-object ~[['type' s+'text'] ['text' s+'world']])]]
-        ['usage' (json-object ~[['input_tokens' (numb:enjs:format 3)] ['output_tokens' (numb:enjs:format 4)]])]
+        ['content' a+~[(pairs:enjs:format ~[['type' s+'text'] ['text' s+'Hello ']]) (pairs:enjs:format ~[['type' s+'text'] ['text' s+'world']])]]
+        ['usage' (pairs:enjs:format ~[['input_tokens' (numb:enjs:format 3)] ['output_tokens' (numb:enjs:format 4)]])]
         ['stop_reason' s+'end_turn']
     ==
   =/  tooling
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['type' s+'message']
-        ['content' a+~[(json-object ~[['type' s+'tool_use'] ['name' s+'bash']])]]
+        ['content' a+~[(pairs:enjs:format ~[['type' s+'tool_use'] ['name' s+'bash']])]]
         ['stop_reason' s+'tool_use']
     ==
   =/  refusing
     %-  en:json:html
-    %-  json-object
+    %-  pairs:enjs:format
     :~  ['type' s+'message']
-        ['content' a+~[(json-object ~[['type' s+'text'] ['text' s+'No.']])]]
+        ['content' a+~[(pairs:enjs:format ~[['type' s+'text'] ['text' s+'No.']])]]
         ['stop_reason' s+'refusal']
     ==
   =/  erroring
@@ -228,9 +251,9 @@
     ^-  ?
     =/  body
       %-  en:json:html
-      %-  json-object
+      %-  pairs:enjs:format
       :~  ['type' s+'message']
-          ['content' a+~[(json-object ~[['type' s+'text'] ['text' s+'{"answer":"yes","citations":[]}']])]]
+          ['content' a+~[(pairs:enjs:format ~[['type' s+'text'] ['text' s+'{"answer":"yes","citations":[]}']])]]
           ['stop_reason' s+stop]
       ==
     completed:(messages-result:net body)
@@ -248,6 +271,15 @@
     (expect-eq !>('x<3 and y<=4') !>((html-text:net 'x<3 and y<=4')))
     (expect-eq !>('\0a1 < 2 & 4 > 3\0a') !>((html-text:net '<p>1 < 2 &amp; 4 > 3</p>')))
     (expect-eq !>('trailing <') !>((html-text:net 'trailing <')))
+  ==
+::
+++  test-html-numeric-references
+  ^-  tang
+  ;:  weld
+    (expect-eq !>('A�B�C') !>((html-text:net 'A&#55296;B&#xDFFF;C')))
+    (expect-eq !>('��') !>((html-text:net '&#xd83d;&#XDE00;')))
+    (expect-eq !>('��') !>((html-text:net '&#0;&#x110000;')))
+    (expect-eq !>('\ed\9f\bf\ee\80\80') !>((html-text:net '&#xD7FF;&#xE000;')))
   ==
 ::
 ++  test-html-text
@@ -292,12 +324,12 @@
   =/  fenced-json  (provider-json:net fenced)
   =/  direct-json  (provider-json:net direct)
   ;:  weld
-    (expect-eq !>(%.y) !>(?=(^ fenced-json)))
     (expect-eq !>(`'yes') !>((get-string:net (fall fenced-json ~) 'answer')))
     (expect-eq !>(`'direct') !>((get-string:net (fall direct-json ~) 'answer')))
     (expect-eq !>(~) !>((provider-json:net 'no object here')))
     (expect-eq !>(~) !>((provider-json:net '[1,2,3]')))
     (expect-eq !>(~) !>((provider-json:net '{"unterminated": ')))
+    (expect-eq !>(~) !>((provider-json:net '{"answer":"one"} {"answer":"two"}')))
     (expect-eq !>(~) !>((get-string:net (fall (provider-json:net '{"answer": 5}') ~) 'answer')))
   ==
 --

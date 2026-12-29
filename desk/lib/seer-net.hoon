@@ -4,7 +4,7 @@
 ::
 /-  *seer
 |%
-+$  target  [secure=? host=@t port=(unit @ud) path=@t]
++$  target  [secure=? host=@t port=(unit @ud)]
 +$  provider-result
   $:  text=(unit @t)
       usage=(unit @ud)
@@ -61,8 +61,8 @@
   ^-  (list @t)
   (rash (lower host) (more dot (cook crip (star ;~(less dot next)))))
 ::
-::  +parse-target: scheme, host, optional port, and the request path with
-::  its query. userinfo, ipv6 brackets, and other schemes fail to parse.
+::  +parse-target: scheme, host and optional port. userinfo, ipv6
+::  brackets, and other schemes fail to parse.
 ::
 ++  parse-target
   |=  url=@t
@@ -75,9 +75,6 @@
   ?~  secure  ~
   =/  rest  (slag ?:(u.secure 8 7) text)
   =/  authority  (scag (fall (find "/" rest) (lent rest)) rest)
-  =/  path  (slag (lent authority) rest)
-  =?  path  ?&(=(~ path) !=(~ (find "?" authority)))
-    (weld "/" (slag (fall (find "?" authority) 0) authority))
   =.  authority  (scag (fall (find "?" authority) (lent authority)) authority)
   ?:  |(?=(~ authority) !=(~ (find "@" authority)) !=(~ (find "[" authority)))  ~
   =/  parsed-authority=(unit [host=@t port=(unit @ud)])
@@ -88,7 +85,7 @@
   =/  port=(unit @ud)  port.u.parsed-authority
   ?.  (levy host |=(ch=@ ?|(&((gte ch 'a') (lte ch 'z')) &((gte ch 'A') (lte ch 'Z')) &((gte ch '0') (lte ch '9')) =(ch '-') =(ch '.'))))
     ~
-  `[u.secure (lower (crip host)) port (crip ?~(path "/" path))]
+  `[u.secure (lower (crip host)) port]
 ::
 ::  +resolve-redirect: // inherits the scheme, / the whole origin.
 ::  +take-fetch checks the destination after resolution.
@@ -99,7 +96,6 @@
   ?:  |(=('' location) (gth (met 3 location) 4.096))  ~
   =/  text  (trip location)
   ?:  ?|(=("https://" (scag 8 text)) =("http://" (scag 7 text)))  `location
-  ?:  =(~ text)  ~
   ?.  =('/' (snag 0 text))  ~
   =/  parsed  (parse-target base)
   ?~  parsed  ~
@@ -219,9 +215,8 @@
   ?~  parsed  ~
   u.parsed
 ::
-::  +provider-json: the first json object in a model reply, tolerating
-::  markdown fences and prose around it. a reply with no object is not
-::  an answer.
+::  +provider-json: accept one object. For prose or markdown fences,
+::  try the span from the first opening brace to the last closing brace.
 ::
 ++  provider-json
   |=  text=@t
@@ -279,6 +274,15 @@
   ?:  =('[DONE]' text)  ~
   (decode text)
 ::
+++  token-usage
+  |=  message=json
+  ^-  (unit @ud)
+  =/  usage  (get message 'usage')
+  ?~  usage  ~
+  =/  total  (get-number u.usage 'total_tokens')
+  ?^  total  total
+  (clap (get-number u.usage 'input_tokens') (get-number u.usage 'output_tokens') add)
+::
 ::  +responses-result: openai responses api over sse. text is the
 ::  concatenation of completed message items; a completed response
 ::  event is required for success.
@@ -317,17 +321,10 @@
     $(events t.events)
   ?:  =('response.completed' kind)
     =/  response  (fall (get event 'response') ~)
-    =/  usage  (fall (get response 'usage') ~)
-    =/  total=(unit @ud)
-      =/  direct  (get-number usage 'total_tokens')
-      ?^  direct  direct
-      =/  input  (fall (get-number usage 'input_tokens') 0)
-      =/  output  (fall (get-number usage 'output_tokens') 0)
-      ?:(&(=(0 input) =(0 output)) ~ `(add input output))
     =/  tool
       %+  lien  (get-array response 'output')
       |=(item=json (is-call (string-or item 'type' '')))
-    $(events t.events, out out(completed %.y, usage total, tool-call |(tool-call.out tool)))
+    $(events t.events, out out(completed %.y, usage (token-usage response), tool-call |(tool-call.out tool)))
   ?:  ?|(=('response.failed' kind) =('response.incomplete' kind) =('error' kind))
     =/  response  (fall (get event 'response') ~)
     =/  err  (fall (get response 'error') (fall (get event 'error') ~))
@@ -357,13 +354,10 @@
     %+  lien  content
     |=  part=json
     ?=(?(%'tool_use' %'server_tool_use' %'mcp_tool_use') (string-or part 'type' ''))
-  =/  usage  (fall (get u.jon 'usage') ~)
-  =/  input  (fall (get-number usage 'input_tokens') 0)
-  =/  output  (fall (get-number usage 'output_tokens') 0)
   =/  stop  (string-or u.jon 'stop_reason' '')
   %=  out
     text       ?~(texts ~ `(rap 3 texts))
-    usage      ?:(&(=(0 input) =(0 output)) ~ `(add input output))
+    usage      (token-usage u.jon)
     completed  ?&(=('message' kind) ?|(=('end_turn' stop) =('stop_sequence' stop)))
     tool-call  tool
     refusal    =('refusal' stop)
@@ -541,7 +535,11 @@
         (rush (crip t.t.name) hex)
       (rush (crip t.name) dem)
     ?~  code  [(weld "&" (weld name ";")) rest]
-    ?:  |(=(0 u.code) (gth u.code 0x10.ffff))  [" " rest]
+    ?:  ?|  =(0 u.code)
+            &((gte u.code 0xd800) (lte u.code 0xdfff))
+            (gth u.code 0x10.ffff)
+        ==
+      ["�" rest]
     [(trip (tuft u.code)) rest]
   [(weld "&" (weld name ";")) rest]
 ::

@@ -5,7 +5,7 @@
 // RWKV_ARTIFACT_OPTIONAL=1 they skip it instead, for a local run that
 // has not built them.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -139,6 +139,98 @@ test("parity refuses a work directory that aliases its golden fixtures", { skip 
   assert.equal(readFileSync(golden, "utf8"), "original");
 });
 
+test("parity reuses its generated bin but refuses local fork changes before checkout or --replace", { skip }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rwkv parity "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const work = join(root, "work");
+  const checkout = join(work, "anki");
+  const env = {
+    PATH: process.env.PATH, HOME: root, TMPDIR: root, GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "file",
+    PARITY_DIR: work, PROTOC: "protoc", RWKV_WEIGHTS: resolve(dir, "weights.bin"),
+  };
+  const git = (cwd, ...args) => execFileSync("git", [
+    "-c", "user.name=Parity", "-c", "user.email=parity@example.invalid", ...args,
+  ], { cwd, env, encoding: "utf8" }).trim();
+  const locales = join(root, "locales");
+  mkdirSync(locales);
+  git(locales, "init", "-q");
+  writeFileSync(join(locales, "text.ftl"), "original");
+  writeFileSync(join(locales, ".gitignore"), "local.ftl\n");
+  git(locales, "add", ".");
+  git(locales, "commit", "-qm", "Locales");
+
+  const runtime = "rslib/src/bin/runtime.rs";
+  mkdirSync(join(checkout, "rslib/src/bin"), { recursive: true });
+  mkdirSync(join(checkout, ".cargo"));
+  git(checkout, "init", "-q");
+  writeFileSync(join(checkout, runtime), "original");
+  writeFileSync(join(checkout, ".gitignore"), ".cargo/config.toml\n");
+  for (const name of ["core", "qt"]) git(checkout, "submodule", "add", "-q", locales, `ftl/${name}-repo`);
+  git(checkout, "add", ".");
+  git(checkout, "commit", "-qm", "Fork");
+  const pin = git(checkout, "rev-parse", "HEAD");
+  git(checkout, "config", "status.showUntrackedFiles", "no");
+  git(checkout, "config", "submodule.ftl/core-repo.ignore", "all");
+
+  const engine = join(root, "rwkv-engine");
+  const golden = join(engine, "tests/fixtures/reference-r.json");
+  mkdirSync(join(engine, "tests/fixtures"), { recursive: true });
+  mkdirSync(join(engine, "parity"));
+  symlinkSync(new URL(".", import.meta.url), join(root, "tools"));
+  const script = join(engine, "parity/run.sh");
+  writeFileSync(script, readFileSync(new URL("../rwkv-engine/parity/run.sh", import.meta.url), "utf8")
+    .replace(/^UPSTREAM_COMMIT=.*/m, `UPSTREAM_COMMIT=${pin}`));
+  const source = new URL("../rwkv-engine/parity/reference.rs", import.meta.url);
+  copyFileSync(source, join(engine, "parity/reference.rs"));
+  const run = (editDuringTest = "") => spawnSync("bash", ["-c", `
+    cargo() {
+      echo "$*" >>"$PARITY_DIR/cargo.log"
+      if [[ $1 == test && -n $EDIT ]]; then echo changed >"$EDIT"; fi
+      echo scores
+    }
+    export -f cargo
+    bash "$1" --replace
+  `, "parity", script], { env: { ...env, EDIT: editDuringTest }, encoding: "utf8" });
+
+  const generated = "rslib/src/bin/seer_rwkv_reference.rs";
+  writeFileSync(golden, "scores\n");
+  for (let i = 0; i < 2; i++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(checkout, generated)), readFileSync(source));
+  }
+  rmSync(join(work, "cargo.log"));
+  git(checkout, "checkout", "-qb", "local");
+  writeFileSync(golden, "keep");
+  for (const [path, stage, flag] of [
+    [runtime], [runtime, true], [runtime, false, "assume-unchanged"], [runtime, false, "skip-worktree"],
+    ["ftl/core-repo/text.ftl"], ["ftl/qt-repo/local.ftl"], ["rslib/src/bin/extra.rs"],
+    [".cargo/config.toml"], [generated],
+  ]) {
+    const file = join(checkout, path);
+    const previous = existsSync(file) ? readFileSync(file) : null;
+    if (flag) git(checkout, "update-index", `--${flag}`, path);
+    writeFileSync(file, "local edit");
+    if (stage) git(checkout, "add", path);
+    const result = run();
+    assert.equal(result.status, 1, `${path} (${flag ?? (stage ? "staged" : "modified")}): ${result.stderr}`);
+    assert.equal(existsSync(join(work, "cargo.log")), false);
+    assert.equal(readFileSync(golden, "utf8"), "keep");
+    assert.equal(git(checkout, "symbolic-ref", "--short", "HEAD"), "local");
+    assert.equal(readFileSync(file, "utf8"), "local edit");
+    if (stage) assert.equal(git(checkout, "show", `:${path}`), "local edit");
+    if (previous) writeFileSync(file, previous);
+    else rmSync(file);
+    if (stage) git(checkout, "add", path);
+    if (flag) git(checkout, "update-index", `--no-${flag}`, path);
+  }
+
+  const late = run(join(checkout, runtime));
+  assert.equal(late.status, 1, late.stderr);
+  assert.equal(readFileSync(join(checkout, runtime), "utf8"), "changed\n");
+  assert.equal(readFileSync(golden, "utf8"), "keep");
+});
+
 async function quiet(fn) {
   const warn = console.warn;
   console.warn = () => {};
@@ -151,7 +243,7 @@ async function quiet(fn) {
 
 // The ship's scry serving `revlog`, and the real artifact in the ship's
 // store, which answers a request without the owner's cookie with 403.
-async function stubShip(revlog, head, shipNow) {
+async function stubShip(revlog, head, shipNow, previousHead) {
   const manifestBytes = read("manifest.json");
   const artifactHash = await sha256Hex(manifestBytes);
   const store = {};
@@ -164,9 +256,16 @@ async function stubShip(revlog, head, shipNow) {
       enabled: true, target_ppm: 900000, max_daily: 200, min_daily: 0,
       artifact_url: `/apps/seer/rwkv/${artifactHash}`, artifact_hash: artifactHash,
       head, fresh: false, idempotency_epoch: "~2026.9.2", now_ms: shipNow, revlog,
+      revlog_base: 0, revlog_count: revlog.length,
     },
     ...store,
   };
+  if (previousHead !== undefined) {
+    const have = revlog.length - 1;
+    files[`/~/scry/seer/rwkv/${have}/${previousHead}.json`] = {
+      ...files["/~/scry/seer/rwkv.json"], revlog_base: have - 1, revlog: revlog.slice(-2),
+    };
+  }
   const posts = [];
   const gets = [];
   const fetch = async (url, init) => {
@@ -317,10 +416,10 @@ test("real artifact: the ABI refuses negative lengths and null pointers", { skip
   const input = new TextEncoder().encode(JSON.stringify({ now_ms, events }));
   assert.equal(x.predict(0, input.length), 0, "predict refuses a null pointer");
   assert.equal(x.predict(x.alloc(4), -1), 0, "predict refuses a negative length");
-  assert.notEqual(x.predict(put(input), input.length), 0, "the instance still predicts");
-  assert.equal(JSON.parse(new TextDecoder().decode(
-    new Uint8Array(x.memory.buffer, x.predict(put(input), input.length), x.output_len()),
-  )).length, cards.size);
+  const output = x.predict(put(input), input.length);
+  assert.notEqual(output, 0, "the instance still predicts");
+  const bytes = new Uint8Array(x.memory.buffer, output, x.output_len());
+  assert.equal(JSON.parse(new TextDecoder().decode(bytes)).length, cards.size);
 });
 
 // The features a module was compiled for, from its target_features custom
@@ -404,19 +503,22 @@ test("real artifact: one worker serves a page's reviews, each posting what a fre
     return nodeWorker();
   });
   const kept = {};
+  let previousHead;
   try {
     for (const n of [events.length - 2, events.length - 1, events.length]) {
       const revlog = events.slice(0, n);
       const at = revlog.at(-1).answered_at + MINUTE;
-      const page = await stubShip(revlog, revlog.at(-1).id, at);
+      const page = await stubShip(revlog, revlog.at(-1).id, at, previousHead);
       const body = await run({ fetch: page.fetch, engine, base: "https://ship.example/" }, kept);
       const fresh = await stubShip(revlog, revlog.at(-1).id, at);
       assert.notEqual(body, null, `${n} answers`);
       assert.equal(body, await run({ fetch: fresh.fetch, engine: wasmEngine, base: "https://ship.example/" }),
         `${n} answers`);
-      if (n > events.length - 2) {
-        assert.deepEqual(page.gets, [["/~/scry/seer/rwkv.json", "same-origin"]], "a later run fetches only the config");
+      if (previousHead !== undefined) {
+        assert.deepEqual(page.gets, [[`/~/scry/seer/rwkv/${n - 1}/${previousHead}.json`, "same-origin"]],
+          "the worker reused the old answers without refetching the whole log");
       }
+      previousHead = revlog.at(-1).id;
     }
     assert.equal(workers, 1);
   } finally {

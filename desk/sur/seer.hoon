@@ -565,9 +565,7 @@
 ::
 +$  omp-role  $?(%smol %default %slow)
 ::
-::  omp-style profiles keep the human choice (role), exact provider and
-::  model selector, and local execution adapter together. the bridge
-::  registers profiles backed by a credential it can use on this machine.
+::  A role records the human choice; the selector pins the exact model.
 ::
 +$  assistant-model
   $:  id=@tas
@@ -694,13 +692,6 @@
       updated-at=@da
   ==
 ::
-::  provider sign-in runs on the bridge host. a login-request carries
-::  the public half of the handshake: the verification url and user code
-::  the person must visit, and (for paste-back flows) the one-time
-::  authorization code they hand back. codes are cleared from current
-::  state the moment a request settles; provider credentials stay in the
-::  codex and claude keychains on the bridge host.
-::
 +$  login-status  $?(%pending %working %challenge %done %failed)
 ::
 ::  provider sign-in runs on this ship. a login-request carries the
@@ -748,17 +739,6 @@
       logins=(map @tas login-request)
       accounts=(map ai-provider account-view)
   ==
-::  +stack-info: stack information
-::
-::     all metadata about a stack.
-::
-::    .owner: owner of the stack
-::    .name: name of the stack
-::    .title: title of the stack
-::    .items: items in the stack
-::    .edit: permissions for editing the stack
-::    .date-created: date the stack was created
-::    .date-modified: date the stack was last modified
 ::
 +$  stack-info
   $:  owner=@p
@@ -773,17 +753,8 @@
 ::
 +$  edit-config     $?(%none %item %all)
 ::
-::    $stack: stack
-::
-::  main stack data structure. contains all metadata and review data
-::  for a stack.
-::
-::  .info: stack information
-::  .items: items in the stack
-::  .review-items: review information
-::  .contributors: list of contributors and their permissions
-::  .subscribers: set of subscribers
-::  .last-update: date of last update
+::  .items holds the cards; .review-items holds the occupied review
+::  slots, which can also point to cards in a followed stack.
 ::
 +$  stack
   $:  info=$+(info-or-error (each stack-info $+(error tang)))

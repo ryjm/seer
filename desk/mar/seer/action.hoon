@@ -1,7 +1,6 @@
 /?  309
 /-  *seer
 /+  *seer-json
-=,  format
 ::
 |_  packet=command
 ::

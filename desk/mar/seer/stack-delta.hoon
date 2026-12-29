@@ -1,7 +1,4 @@
-::  /hoon/action/seer/mar
-::
 /-  *seer
-=,  format
 ::
 |_  del=stack-delta
 ::

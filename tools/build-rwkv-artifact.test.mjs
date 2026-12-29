@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  realpathSync, rmdirSync, rmSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -94,6 +97,28 @@ test("the build refuses weights other than the pinned file before it builds anyt
   assert.deepEqual(left, [], "no manifest, weights or engine in the output");
 });
 
+// Reuse only Cargo's intermediates. The build removes the final wasm before
+// Cargo takes its lock and copies it after Cargo releases it, so a target
+// must belong to one test for the whole run. Never wait on or steal a lease.
+function publicationTarget(t, work) {
+  const fresh = join(work, "target");
+  const parent = fileURLToPath(new URL("rwkv-engine/target", root));
+  const target = join(parent, "publication-test");
+  const lease = join(target, "in-use");
+  try {
+    if (realpathSync(parent) !== parent) return fresh;
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(target);
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) return fresh;
+    mkdirSync(lease);
+  } catch (error) {
+    if (["ENOENT", "EEXIST", "EACCES", "EROFS"].includes(error.code)) return fresh;
+    throw error;
+  }
+  t.after(() => rmdirSync(lease));
+  return target;
+}
+
 const weights = join(process.env.RWKV_ARTIFACT_DIR ?? fileURLToPath(new URL("rwkv-engine/dist/", root)), "weights.bin");
 test("publication in a reused build directory", {
   skip: process.env.RWKV_ARTIFACT_OPTIONAL === "1" && !existsSync(weights),
@@ -101,12 +126,13 @@ test("publication in a reused build directory", {
   const work = mkdtempSync(join(tmpdir(), "rwkv rebuild "));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const out = join(work, "dist");
+  const target = publicationTarget(t, work);
   stub(work, "curl", 'while [ "$#" -gt 0 ]; do [ "$1" = -o ] && exec cp "$WEIGHTS" "$2"; shift; done', "exit 1");
   const run = (extra, dest = out) => spawnSync(script, [dest], {
     encoding: "utf8",
     env: {
       ...process.env, PATH: `${work}:${process.env.PATH}`, WEIGHTS: weights,
-      CARGO_NET_OFFLINE: "true", CARGO_TARGET_DIR: join(work, "target"), ...extra,
+      CARGO_NET_OFFLINE: "true", CARGO_TARGET_DIR: target, ...extra,
     },
   });
   const complete = join(work, "complete");

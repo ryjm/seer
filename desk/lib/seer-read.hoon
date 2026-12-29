@@ -349,7 +349,7 @@
           ['work' ?~(work ~ (work-record-json u.work))]
           :-  'legal_next_actions'
           :-  %a
-          %+  turn  (next-actions key)
+          %+  turn  (next-actions key work)
           |=(name=@t [%s name])
       ==
     `(merge-json u.content extra)
@@ -392,9 +392,8 @@
     ?.  (gte u.date ~1970.1.1)  ~
     (numb:enjs:format (div (mul (sub u.date ~1970.1.1) 1.000) ~s1))
   ++  next-actions
-    |=  key=entity-key
+    |=  [key=entity-key work=(unit work-record)]
     ^-  (list @t)
-    =/  work  (~(get by jobs.control) key)
     =/  page  ?:(=(%login kind.key) '/apps/seer/settings' '/apps/seer/inbox')
     ?:  ?&(?=(^ work) =(%running execution.u.work))
       ~[page]
@@ -462,7 +461,6 @@
       =/  origin  (~(get by provenance.data.view) [scope.key id.key])
       =?  origin  !=(our owner.key)  ~
       =/  title  title.content.itm
-      ?.  ?|(!detail (text-fits ~[title front.content.itm back.content.itm]))  ~
       =/  base
         %-  pairs:enjs:format
         :~  ['card_id' s+id.key]
@@ -475,14 +473,17 @@
             ['has_provenance' b+?=(^ origin)]
         ==
       ?.  detail  `base
+      =/  front  (clean-body:effects front.content.itm)
+      =/  back  (clean-body:effects back.content.itm)
+      ?.  (text-fits ~[title front back])  ~
       ?.  ?~(origin %.y (text-fits ~[source.u.origin rationale.u.origin created-by.u.origin]))  ~
       ?.  ?~(origin %.y (lte (lent (scag 33 citations.u.origin)) 32))  ~
       ?.  ?~(origin %.y (text-fits (turn citations.u.origin |=(cite=evidence-citation quote.cite))))  ~
       :-  ~
       %+  merge-json  base
       %-  pairs:enjs:format
-      :~  ['front' s+(clean-body:effects front.content.itm)]
-          ['back' s+(clean-body:effects back.content.itm)]
+      :~  ['front' s+front]
+          ['back' s+back]
           ['ease' s+(scot %rs ease.learn.itm)]
           ['interval' s+(scot %dr interval.learn.itm)]
           ['last_review' (maybe-date-json:mcp last-review.itm)]
@@ -499,7 +500,6 @@
           goal       ?:(detail goal.cap '')
           source     ?:(detail source.cap '')
           created-by  ?:(detail created-by.cap (short-label created-by.cap))
-          proposals  ~
         ==
       =/  fields=(list @t)
         ~['capture_id' 'title' 'created_by' 'created_at' 'status' 'approved_count' 'rejected_count' 'packet_ref' 'packet_tool']
@@ -539,15 +539,17 @@
         %question
       =/  job  (~(got by questions.data.view) id.key)
       ?.  (text-fits ~[id.profile.job])  ~
-      ?.  ?|(!detail (text-fits ~[id.profile.job selector.profile.job model.profile.job label.profile.job title.job front.job back.job prompt.job response.job result-title.job result-front.job result-back.job]))  ~
+      =/  front  ?:(detail (clean-body:effects front.job) '')
+      =/  back   ?:(detail (clean-body:effects back.job) '')
+      ?.  ?|(!detail (text-fits ~[id.profile.job selector.profile.job model.profile.job label.profile.job title.job front back prompt.job response.job result-title.job result-front.job result-back.job]))  ~
       ?.  ?|(!detail (lte (lent (scag 33 citations.job)) 32))  ~
       ?.  ?|(!detail (text-fits (turn citations.job |=(cite=evidence-citation quote.cite))))  ~
       =/  value
         %+  question-json:mcp  id.key
           %=  job
             title         ?:(detail title.job (short-label title.job))
-            front         ?:(detail front.job '')
-            back          ?:(detail back.job '')
+            front         front
+            back          back
             prompt        ?:(detail prompt.job '')
             response      ?:(detail response.job '')
             result-title  ?:(detail result-title.job '')
@@ -672,23 +674,20 @@
       `(scot %uv (jam [epoch.control scope-revision fingerprint u.last]))
     ?:  =(limit.query (lent rows))
       (envelope 'ok' (flop rows) %.n cursor ~)
+    =/  next-cursor=(unit @t)
+      ?:  ?=(~ t.candidates)  ~
+      `(scot %uv (jam [epoch.control scope-revision fingerprint i.candidates]))
     =/  value  (row i.candidates)
     ?~  value
       ::  A row that cannot fit the byte budget is disclosed by reference and
       ::  skipped, never silently cut and never returned to on the next page.
-      =/  skip=(unit @t)
-        ?:  ?=(~ t.candidates)  ~
-        `(scot %uv (jam [epoch.control scope-revision fingerprint i.candidates]))
-      =/  disclosure  (envelope 'ok' (flop rows) ?=(~ skip) skip ~[(omission 'row-too-large' `i.candidates)])
+      =/  disclosure  (envelope 'ok' (flop rows) ?=(~ next-cursor) next-cursor ~[(omission 'row-too-large' `i.candidates)])
       ?:  (fits disclosure)  disclosure
       ::  The previous row already fit with its cursor. Return it
       ::  and disclose the oversized row on the next page.
       ?^  rows  (envelope 'ok' (flop rows) %.n cursor ~)
       (error 'limit-exceeded')
     =/  next-rows  [u.value rows]
-    =/  next-cursor=(unit @t)
-      ?:  ?=(~ t.candidates)  ~
-      `(scot %uv (jam [epoch.control scope-revision fingerprint i.candidates]))
     =/  next-bytes  (add row-bytes (met 3 (en:json:html u.value)))
     =/  empty  (envelope 'ok' ~ ?=(~ next-cursor) next-cursor ~)
     ?.  (lte (add (met 3 (en:json:html empty)) (add next-bytes (lent rows))) max-bytes.query)

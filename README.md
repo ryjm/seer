@@ -73,8 +73,6 @@ The installed tool definitions and implementation determine current behavior. Do
 - Browser interface at `/apps/seer`
 - Landscape tile that opens `/apps/seer`
 
-The repository retains the historical `%seer-cli` source for reference. The CLI is not in `desk.bill` because its terminal renderer does not support Zuse 408.
-
 ## Install from source
 
 Create and mount a desk from the ship Dojo:
@@ -160,10 +158,11 @@ its pier directory. Then reset the agent:
 **This permanently deletes Seer's state, subscriptions, and provider
 accounts.** Sign in again afterward.
 
-`%seer-cli` keeps an untagged state without migrations. If it is running
-and its state shape changes, its reload fails with
-`seer-cli-state-shape-changed`; after the same backup, run
-`|nuke %seer-cli, =hard &` and then `|revive %seer`.
+Earlier versions kept the source of a terminal agent, `%seer-cli`, which this
+version removes. Clay rebuilds every running agent of a desk on commit, so a
+ship that still runs `%seer-cli` must stop it before taking this version:
+`|rein %seer [| %seer-cli]`, then `|nuke %seer-cli, =hard &` to delete its
+state.
 
 Run the desk tests from the Dojo. They drive real Hoon state transitions for
 same-shape reloads, saved-state migrations, SM-2 scheduling, conditional review answers, bounded reads, atomic plans and receipts,
@@ -591,7 +590,9 @@ derived from its title (lowercase letters and digits, runs of anything else
 become one dash, `card-` before a leading digit, at most 48 characters
 including the prefix); an existing card with that id is a
 validation conflict, not an overwrite. Preview discloses before/after text
-and review effects. For `delete-card` and `queue-card`, Seer checks the
+and review effects. For edits, deletions and queue operations, supply both
+original card sides exactly, including an empty string for a blank side.
+For `delete-card` and `queue-card`, Seer checks the
 selected card's incarnation, content revision, and review revision when the
 provider responds and again at approval. Approval also checks the plan
 digest. A conflict changes no library entities and requires a new plan.
@@ -711,8 +712,11 @@ keys are the policy-conservative alternative.
 
 Work records expose `attempt`, `execution`, `effect`, `deadline`,
 `checkpoint`, `redirects`, invocation/output consumption, `usage`, and
-`stop_reason`. `cost` stays unknown. Completed proposals, stored answers,
-and committed library effects have separate dispositions.
+`stop_reason`. A call counts when Seer sends the provider request or Toil
+prompt, not when it subscribes or reuses an answer. Output bytes count the
+published UTF-8 text, including operation fields and quoted evidence, not
+the HTTP or JSON framing. `cost` stays unknown. Completed proposals, stored
+answers, and committed library effects have separate dispositions.
 
 ### Recovery
 

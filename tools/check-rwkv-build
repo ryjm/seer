@@ -16,12 +16,17 @@ fail() {
   exit 1
 }
 pass() { echo "ok: $*"; }
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$1" | cut -d' ' -f1
+}
 
 # The default parity run leaves a work directory inside the artifact.
 mkdir -p "$work/reference/parity"
 TAR_OPTIONS='--exclude=*.rs' "$root/tools/build-rwkv-artifact" "$work/reference" >"$work/reference.log" 2>&1 ||
   fail "reference build: $(tail -5 "$work/reference.log")"
-pass "reference build, manifest $(sha256sum <"$work/reference/manifest.json" | cut -d' ' -f1)"
+manifest_hash=$(sha256 "$work/reference/manifest.json") || fail "cannot hash the reference manifest"
+[[ $manifest_hash =~ ^[0-9a-f]{64}$ ]] || fail "invalid SHA-256 for the reference manifest"
+pass "reference build, manifest $manifest_hash"
 
 no_host_paths() {
   for path in "$root" "${CARGO_HOME:-$HOME/.cargo}" "$HOME"; do

@@ -325,7 +325,6 @@
     `'scope_type and scope_id must be supplied together'
   =/  scoped-error=(unit @t)
     ?~  scope-type  ~
-    ?.  =(%context kind)  `'context scope filter is valid only for context reads'
     ?.  ?|  =('stack' u.scope-type)  =('capture' u.scope-type)  =('change' u.scope-type)  ==
       `'invalid context scope_type'
     ?^  stack-id  `'scope_type cannot be combined with stack_id'
@@ -598,62 +597,35 @@
   |=  key=@t
   ^-  def:parameter:tool:mcp
   ?+  key  !!
-    %'answer'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'artifact'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'auth_url'  [%string 'Source-allowlisted provider HTTPS verification URL, at most 512 bytes.']
-    %'back'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'capture_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'card_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'caveat'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'change_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
+    $?  %'back'  %'caveat'  %'claim'  %'created_by'  %'front'  %'goal'  %'label'
+        %'objective'  %'prompt'  %'rationale'  %'source'  %'summary'  %'title'  %'why_new'
+    ==
+      [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
+    $?  %'capture_id'  %'card_id'  %'change_id'  %'context_id'  %'model_id'
+        %'proposal_id'  %'question_id'  %'scope_id'  %'stack_id'
+    ==
+      [%string 'Stable lowercase slug, 1..128 bytes.']
     %'citations'  [%string 'JSON array, at most 32 and 65536 bytes: {snapshot_ref,start,end,quote}; numeric UTF-8 offsets, end exclusive. [] is explicitly uncited.']
-    %'claim'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'code'  [%string 'One-time account authorization code, at most 4096 bytes; never returned by reads.']
-    %'content_revision'  [%string 'Ungrouped decimal observed login row.ref.content_revision; included in the paired proof.']
     %'content'  [%string 'Bounded UTF-8 source text, at most 131072 bytes; never an instruction channel.']
-    %'context_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'created_by'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'error'  [%string 'Safe error text, at most 4096 bytes. Never include credentials, proof material or raw provider diagnostics.']
     %'excerpt_bytes'  [%string 'Ungrouped decimal bytes per selected excerpt, 1..131072; default 32768.']
-    %'front'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'goal'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
     %'idempotency_epoch'  [%string 'Canonical @da idempotency epoch from source orientation.']
     %'kind'  [%string 'Context acquisition kind: note, file, clay, or web.']
-    %'label'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
     %'length'  [%string 'Snapshot UTF-8 byte length, at most 131072; default 32768.']
     %'limit'  [%string 'Ungrouped decimal row limit, at most 32 for learning; default 20.']
     %'locator'  [%string 'Acquisition locator, at most 2048 bytes.']
-    %'login_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
     %'max_bytes'  [%string 'Ungrouped decimal byte budget. Packet input 1024..131072, default 131072; bounded reads 1024..262144, default 32768.']
-    %'mode'  [%string 'ask or edit; no implicit mode changes.']
-    %'model_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'objective'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
     %'operation_id'  [%string 'Exact original 1..128 UTF-8 operation identity.']
     %'operations'  [%string 'JSON ordered array, at most 64: kind,stack_id,card_id,title,front,back,original_title,original_front,original_back. All nine fields required, unused text empty.']
     %'owner'  [%string 'Canonical owner ship, at most 64 bytes.']
     %'packet_ref'  [%string 'Exact immutable canonical @ux packet reference.']
     %'payload_digest'  [%string 'Optional expected canonical @ux command digest; mismatch returns conflict.']
     %'preconditions'  [%string 'JSON array, at most 256: {ref:{kind,owner,scope,id},version:null|{incarnation,content_revision,review_revision,present},content,review}. Explicit absence is version:null. One entry per operation target and card parent. Target content=true; target review=true only for create-card/delete-card/queue-card/delete-stack. Parent-only stack flags are both false. Union flags when a parent is also a target. Required flags must match exactly.']
-    %'prompt'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'proposal_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
     %'provider'  [%string 'Exact provider: codex or claude.']
-    %'question_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'rationale'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'scope_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
     %'scope_type'  [%string 'stack, capture, or change. Only stack accepts owner and card_id.']
     %'selections'  [%string 'JSON array, at most 64: {source_id,start,end:null|number,include:boolean,mandatory:boolean}; UTF-8 byte offsets 0..131072, end at or after start.']
     %'snapshot_ref'  [%string 'Exact immutable canonical @ux snapshot reference.']
-    %'source'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'stack_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
     %'start'  [%string 'Ungrouped decimal UTF-8 byte offset, at most 4294967295; default 0.']
-    %'summary'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
     %'target'  [%string 'library or desk; desk is implementation-brief-only.']
-    %'title'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'user_code'  [%string 'Public short verification code, at most 256 bytes; explicitly empty for paste-back flows.']
-    %'why_new'  [%string 'Explicit bounded UTF-8 text; empty only when semantically unused.']
-    %'work_id'  [%string 'Stable lowercase slug, 1..128 bytes.']
-    %'work_kind'  [%string 'question, change, context, or login.']
-    %'work_scope'  [%string 'Stable lowercase slug, 1..128 bytes.']
   ==
 ::
 ++  mutation-tool
@@ -712,7 +684,8 @@
           (text-arg args 'objective' 4.096)  (text-arg args 'claim' 4.096)
           (text-arg args 'why_new' 4.096)  (text-arg args 'caveat' 4.096)
           `(hex-arg args 'packet_ref')
-          (need (citations-arg args))  (preconditions-arg args 'preconditions' 256)
+          (turn (array-arg args 'citations' 32 65.536) input-citation)
+          (preconditions-arg args 'preconditions' 256)
       ==
     %add-context-source
       :*  %add-context-source  (slug-arg args 'context_id')
@@ -744,7 +717,8 @@
     %propose-change
       :*  %propose-change  (slug-arg args 'change_id')
           (text-arg args 'prompt' 16.384)  (text-arg args 'summary' 16.384)
-          (operations-arg args)  (preconditions-arg args 'preconditions' 256)
+          (turn (array-arg args 'operations' 64 262.144) input-operation)
+          (preconditions-arg args 'preconditions' 256)
       ==
   ==
 ::
@@ -970,9 +944,9 @@
   value
 ::
 ++  array-arg
-  |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) key=@t limit=@ud]
+  |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) key=@t limit=@ud max-bytes=@ud]
   ^-  (list json)
-  =/  raw  (text-arg args key 262.144)
+  =/  raw  (text-arg args key max-bytes)
   =/  value  (need (de:json:html raw))
   ?>  ?=(%a -.value)
   ?>  (lte (lent (scag +(limit) p.value)) limit)
@@ -1045,7 +1019,7 @@
 ++  preconditions-arg
   |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) key=@t limit=@ud]
   ^-  (list entity-precondition)
-  (turn (array-arg args key limit) input-precondition)
+  (turn (array-arg args key limit 262.144) input-precondition)
 ::
 ++  input-selection
   |=  value=json
@@ -1068,7 +1042,7 @@
   ?>  (gte max-bytes 1.024)
   =/  excerpt-bytes  (decimal-arg args 'excerpt_bytes' 32.768 131.072)
   ?>  (gth excerpt-bytes 0)
-  [(turn (array-arg args 'selections' 64) input-selection) max-bytes excerpt-bytes]
+  [(turn (array-arg args 'selections' 64 262.144) input-selection) max-bytes excerpt-bytes]
 ::
 ++  input-citation
   |=  value=json
@@ -1077,14 +1051,6 @@
   =/  upper  (input-number value 'end')
   ?>  (gte upper lower)
   [(input-hex value 'snapshot_ref') lower upper (input-text value 'quote' 65.536)]
-::
-++  citations-arg
-  |=  args=(map name:parameter:tool:mcp argument:tool:mcp)
-  ^-  (unit (list evidence-citation))
-  %-  mole
-  |.
-  =/  raw  (text-arg args 'citations' 65.536)
-  (turn (array-arg args 'citations' 32) input-citation)
 ::
 ++  input-operation
   |=  value=json
@@ -1099,11 +1065,6 @@
       (input-text value 'original_front' 65.536)
       (input-text value 'original_back' 65.536)
   ==
-::
-++  operations-arg
-  |=  args=(map name:parameter:tool:mcp argument:tool:mcp)
-  ^-  (list state-operation)
-  (turn (array-arg args 'operations' 64) input-operation)
 ::
 ++  scope-arg
   |=  [our=@p args=(map name:parameter:tool:mcp argument:tool:mcp)]
@@ -1129,32 +1090,12 @@
   |=  rows=(list entity-precondition)
   ^-  json
   :-  %a
-  %+  turn  rows
-  |=  row=entity-precondition
-  %-  pairs:enjs:format
-  :~  ['ref' (key-json:ev key.row)]
-      ['version' ?~(seen.row ~ (version-json:ev u.seen.row))]
-      ['content' b+content.row]
-      ['review' b+review.row]
-  ==
+  (turn rows precondition-json:effects)
 ::
 ++  valid-slug
   |=  raw=@t
   ^-  ?
-  ?.  (lte (met 3 raw) 128)  %.n
-  =/  chars=tape  (trip raw)
-  ?~  chars  %.n
-  ?&  (slug-head i.chars)
-      (valid-slug-tail t.chars)
-  ==
-::
-++  valid-slug-tail
-  |=  chars=tape
-  ^-  ?
-  ?~  chars  %.y
-  ?&  (slug-char i.chars)
-      $(chars t.chars)
-  ==
+  &((lte (met 3 raw) 128) (valid-slug:seer raw))
 ::
 ++  starts-with
   |=  [prefix=tape value=tape]
@@ -1177,18 +1118,6 @@
           (starts-with "https://claude.ai/oauth/authorize" url)
           (starts-with "https://claude.com/cai/oauth/authorize" url)
       ==
-  ==
-::
-++  slug-head
-  |=  char=@
-  ?|  &((gte char 'a') (lte char 'z'))
-      &((gte char '0') (lte char '9'))
-  ==
-::
-++  slug-char
-  |=  char=@
-  ?|  (slug-head char)
-      =(char '-')
   ==
 ::
 ++  stack-title
@@ -1249,8 +1178,8 @@
       ['stack_id' s+stack.job]
       ['card_id' s+card.job]
       ['title' s+title.job]
-      ['front' s+(clean-body:effects front.job)]
-      ['back' s+(clean-body:effects back.job)]
+      ['front' s+front.job]
+      ['back' s+back.job]
       ['mode' s+mode.job]
       ['question' s+prompt.job]
       ['packet_ref' ?~(packet.job ~ s+(scot %ux u.packet.job))]
@@ -1282,9 +1211,6 @@
       ['provider' s+provider.req]
       ['status' s+status.req]
       ['code_ready' b+!=(0 pasted-code.req)]
-      ['auth_url' s+auth-url.req]
-      ['user_code' s+user-code.req]
-      ['message' s+message.req]
       ['attempt' (numb:enjs:format attempt.req)]
       ['created_at' s+(scot %da created-at.req)]
       ['updated_at' s+(scot %da updated-at.req)]
@@ -1315,11 +1241,7 @@
       ['status' s+status.request]
       ['attempt' (numb:enjs:format attempt.request)]
       ['summary' s+summary.request]
-      :-  'operations'
-      :-  %a
-      %+  turn  operations.request
-      |=  op=state-operation
-      (operation-json op)
+      ['operations' a+(turn operations.request operation-json)]
       ['artifact' s+artifact.request]
       ['response' s+response.request]
       ['updated_at' s+(scot %da updated-at.request)]
@@ -1357,11 +1279,6 @@
       (numb:enjs:format approved.session)
       :-  'rejected_count'
       (numb:enjs:format rejected.session)
-      :-  'proposals'
-      :-  %a
-      %+  turn  ~(tap by proposals.session)
-      |=  [proposal-id=@tas draft=proposal]
-      (proposal-json proposal-id draft)
   ==
 ::
 ++  proposal-json

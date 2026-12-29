@@ -1,9 +1,10 @@
+mod fixtures;
+
 use rwkv_engine::Engine;
 
 #[test]
 fn missing_mixer_values_fail_at_load_time() {
-    let path = std::env::var("RWKV_WEIGHTS").expect("path to weights.bin");
-    let weights = std::fs::read(path).expect("read weights");
+    let weights = fixtures::weights();
     for (tensor, elements) in [
         ("time_mixer.rkvdag_lerp", 8 * 64),
         ("time_mixer.bonus", 64),

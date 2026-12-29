@@ -131,8 +131,6 @@
     ;:  weld
       (expect-eq !>([%a ~[s+'nec']]) !>(who))
       (expect-eq !>([%a ~[s+'bud']]) !>(subs))
-      (expect-eq !>('["nec"]') !>((en:json:html who)))
-      (expect-eq !>('["bud"]') !>((en:json:html subs)))
     ==
   (weld (check json:grow:snapshot) (check (json-field update 's1')))
 ::

@@ -1,5 +1,4 @@
-//! The engine against the fork's runtime (parity/run.sh writes the fork's
-//! numbers to tests/fixtures/reference-r.json). Three kinds of check:
+//! The engine against the fork's runtime. Three kinds of check:
 //!
 //! - kernel parity: both runtimes on the same model rows, built by this
 //!   crate's `seer::plan`, so a wrong translation would pass;
@@ -11,6 +10,8 @@
 //! Needs RWKV_WEIGHTS, the weights.bin of tools/build-rwkv-artifact.
 //! RWKV_REFERENCE, when set, names fork numbers to use instead of the
 //! committed golden; parity/run.sh sets it to the numbers it just made.
+
+mod fixtures;
 
 use std::collections::HashSet;
 
@@ -87,9 +88,7 @@ fn translation_matches_the_fork_on_hand_written_rows() {
 }
 
 fn engine() -> Engine {
-    let path = std::env::var("RWKV_WEIGHTS")
-        .expect("RWKV_WEIGHTS: path to weights.bin from tools/build-rwkv-artifact");
-    Engine::load(&std::fs::read(path).expect("read weights")).expect("load weights")
+    Engine::load(&fixtures::weights()).expect("load weights")
 }
 
 fn predict() -> Vec<Row> {
@@ -130,32 +129,26 @@ fn kernel_warm_up_steps_match_the_fork() {
     let input: seer::Input = serde_json::from_slice(REVLOG).expect("revlog json");
     let plan = seer::plan(&input).expect("plan");
     let mut engine = engine();
-    let steps: Vec<f64> = plan
-        .answers
-        .iter()
-        .map(|answer| {
-            let mut query = answer.clone();
-            query.is_query = true;
-            query.ease = None;
-            query.duration_millis = None;
-            let r = engine.retrievability(&[query])[0];
-            engine.answer(answer);
-            f64::from(r)
-        })
-        .collect();
     let fork = reference().steps;
-    assert_eq!(steps.len(), fork.len());
+    assert_eq!(plan.answers.len(), fork.len());
     let mut max = 0f64;
-    for (index, (native, fork)) in steps.iter().zip(&fork).enumerate() {
+    for (index, (answer, fork)) in plan.answers.iter().zip(&fork).enumerate() {
+        let mut query = answer.clone();
+        query.is_query = true;
+        query.ease = None;
+        query.duration_millis = None;
+        let native = f64::from(engine.retrievability(&[query])[0]);
+        let delta = (native - fork).abs();
         assert!(
-            (0.0..=1.0).contains(native) && (native - fork).abs() <= 1e-4,
+            (0.0..=1.0).contains(&native) && delta <= 1e-4,
             "answer {index}: native {native}, fork {fork}"
         );
-        max = max.max((native - fork).abs());
+        max = max.max(delta);
+        engine.answer(answer);
     }
     println!(
         "max |native - fork| R before each answer = {max:e} over {} answers",
-        steps.len()
+        plan.answers.len()
     );
 }
 

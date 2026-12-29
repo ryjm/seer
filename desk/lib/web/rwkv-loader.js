@@ -180,7 +180,49 @@
     };
   }
 
+  // Only the plain read works on ships predating revlog_count.
+  async function fetchConfig(deps, previous) {
+    var url = previous
+      ? "/~/scry/seer/rwkv/" + previous.events.length + "/" + previous.head + ".json"
+      : CONFIG_URL;
+    var res = await deps.fetch(url, { credentials: "same-origin", redirect: "error" });
+    if (!res.ok) throw new Error("rwkv: config " + res.status);
+    var config = await res.json();
+    var base = config.revlog_base;
+    if (config.fresh || config.head === null ||
+        (!previous && base === undefined && config.revlog_count === undefined)) return config;
+
+    var rows = config.revlog;
+    if (!Array.isArray(rows) || base + rows.length !== config.revlog_count) {
+      throw new Error("rwkv: incomplete revlog");
+    }
+    if (base === 0) return config;
+
+    // The ship checks the prefix's ids. A reinstall can reuse ids, so
+    // check the epoch and the overlapping answer before joining the lists.
+    if (!previous || base !== previous.events.length - 1 ||
+        config.idempotency_epoch !== previous.epoch ||
+        JSON.stringify(rows[0]) !== JSON.stringify(previous.events[base])) {
+      throw new Error("rwkv: revlog changed");
+    }
+    config.revlog = previous.events.concat(rows.slice(1));
+    return config;
+  }
+
+  async function readConfig(deps, kept) {
+    if (kept.replay) {
+      try {
+        return await fetchConfig(deps, kept.replay);
+      } catch (err) {
+        // Resync in this run. A failed plain read still reaches run's warning.
+        kept.replay = null;
+      }
+    }
+    return fetchConfig(deps);
+  }
+
   // Ends the engine kept holds, if any, so that the next run loads one.
+  // The revlog a page holds is the ship's, not the engine's, and stays.
   function release(kept) {
     var engine = kept.engine;
     kept.engine = kept.manifest = kept.files = null;
@@ -224,14 +266,13 @@
   }
 
   // deps: {fetch, engine, base}. kept: where a page keeps its engine from
-  // run to run (see engineFor); a run without it ends the engine it loads.
+  // run to run (see engineFor), and the revlog it last replayed (see
+  // readConfig); a run without it ends the engine it loads.
   // Returns the poke body sent, or null.
   async function run(deps, kept) {
     var held = kept || {};
     try {
-      var configRes = await deps.fetch(CONFIG_URL, { credentials: "same-origin", redirect: "error" });
-      if (!configRes.ok) throw new Error("rwkv: config " + configRes.status);
-      var config = await configRes.json();
+      var config = await readConfig(deps, held);
       if (!config.enabled || !config.artifact_url || !config.artifact_hash) {
         release(held);
         return null;
@@ -246,9 +287,14 @@
         var rows = await engine.predict({ now_ms: config.now_ms, events: config.revlog });
         body = pokeBody(config, rows, operationId);
       } catch (err) {
-        // the engine may be broken; the next run loads a new one
+        // the engine may be broken, or the revlog the page holds: the next
+        // run loads a new engine and reads the whole list
         release(held);
+        held.replay = null;
         throw err;
+      }
+      if (kept && config.revlog_count !== undefined) {
+        kept.replay = { events: config.revlog, head: config.head, epoch: config.idempotency_epoch };
       }
       var res = await deps.fetch(POKE_URL, {
         method: "POST",
@@ -296,7 +342,7 @@
       if (accepted && view.isConnected) deps.refresh();
     }
     // The review with nothing left to review polls every few seconds, and
-    // each poll asks for a run, which reads the whole revlog. A request
+    // each poll asks for a run, which reads the config. A request
     // from such a view that follows another from one is skipped while it
     // comes less than QUIET_MS after the last run started: an answer made
     // elsewhere, or predictions aging out, shows up that much later. The

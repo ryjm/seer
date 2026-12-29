@@ -30,66 +30,60 @@ test("import lines name the files Clay will look for", () => {
   assert.deepEqual(importedFiles("=/  x  y"), []);
 });
 
-test("continued imports check each dependency and resolve hyphenated names in subdirectories", () => {
+function scratchDesk(t) {
   const dir = mkdtempSync(join(tmpdir(), "desk-imports-"));
-  try {
-    writeFileSync(join(dir, "dep.txt"), "lib/verb.hoon\nlib/language-server/complete.hoon\nsur/a.hoon\n");
-    writeFileSync(join(dir, "app.hoon"), [
-      "/+  verb,",
-      "    auto=language-server-complete,",
-      "    shoe",
-      "/-  a,",
-      "    *missing",
-      "/=  direct  /lib/language-server-complete",
-    ].join("\n"));
-    assert.deepEqual(deskImportProblems(dir), [
-      { file: "app.hoon", line: 3, import: "lib/shoe" },
-      { file: "app.hoon", line: 5, import: "sur/missing" },
-      { file: "app.hoon", line: 6, import: "lib/language-server-complete" },
-    ]);
-    writeFileSync(join(dir, "dep.txt"), "lib/verb.hoon\nsur/a.hoon\n");
-    assert.deepEqual(deskImportProblems(dir)[0], {
-      file: "app.hoon", line: 2, import: "lib/language-server-complete",
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("continued imports check each dependency and resolve hyphenated names in subdirectories", (t) => {
+  const dir = scratchDesk(t);
+  writeFileSync(join(dir, "dep.txt"), "lib/verb.hoon\nlib/language-server/complete.hoon\nsur/a.hoon\n");
+  writeFileSync(join(dir, "app.hoon"), [
+    "/+  verb,",
+    "    auto=language-server-complete,",
+    "    shoe",
+    "/-  a,",
+    "    *missing",
+    "/=  direct  /lib/language-server-complete",
+  ].join("\n"));
+  assert.deepEqual(deskImportProblems(dir), [
+    { file: "app.hoon", line: 3, import: "lib/shoe" },
+    { file: "app.hoon", line: 5, import: "sur/missing" },
+    { file: "app.hoon", line: 6, import: "lib/language-server-complete" },
+  ]);
+  writeFileSync(join(dir, "dep.txt"), "lib/verb.hoon\nsur/a.hoon\n");
+  assert.deepEqual(deskImportProblems(dir)[0], {
+    file: "app.hoon", line: 2, import: "lib/language-server-complete",
+  });
 });
 
-test("direct Hoon, raw asset and mark imports require the right file extensions", () => {
-  const dir = mkdtempSync(join(tmpdir(), "desk-imports-"));
-  try {
-    const deps = join(dir, "dep.txt");
-    const marks = { "mar/umd.hoon": ["lib/cram"] };
-    writeFileSync(join(dir, "app.hoon"), "/=  parser  /lib/parser\n/*  tile  %png  /lib/tile/png\n");
-    writeFileSync(deps, "lib/parser\nlib/tile.png.hoon\nlib/cram\n");
-    assert.deepEqual(deskImportProblems(dir, marks), [
-      { file: "app.hoon", line: 1, import: "lib/parser" },
-      { file: "app.hoon", line: 2, import: "lib/tile.png" },
-      { file: "mar/umd.hoon (installed from base-dev)", line: 0, import: "lib/cram" },
-    ]);
-    writeFileSync(deps, "lib/parser.hoon\nlib/tile.png\nlib/cram.hoon\n");
-    assert.deepEqual(deskImportProblems(dir, marks), []);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("direct Hoon, raw asset and mark imports require the right file extensions", (t) => {
+  const dir = scratchDesk(t);
+  const deps = join(dir, "dep.txt");
+  const marks = { "mar/umd.hoon": ["lib/cram"] };
+  writeFileSync(join(dir, "app.hoon"), "/=  parser  /lib/parser\n/*  tile  %png  /lib/tile/png\n");
+  writeFileSync(deps, "lib/parser\nlib/tile.png.hoon\nlib/cram\n");
+  assert.deepEqual(deskImportProblems(dir, marks), [
+    { file: "app.hoon", line: 1, import: "lib/parser" },
+    { file: "app.hoon", line: 2, import: "lib/tile.png" },
+    { file: "mar/umd.hoon (installed from base-dev)", line: 0, import: "lib/cram" },
+  ]);
+  writeFileSync(deps, "lib/parser.hoon\nlib/tile.png\nlib/cram.hoon\n");
+  assert.deepEqual(deskImportProblems(dir, marks), []);
 });
 
-test("a deleted library that a mark imports is reported", () => {
-  const dir = mkdtempSync(join(tmpdir(), "desk-imports-"));
-  try {
-    const put = (path, text) => {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    };
-    put("lib/a.hoon", "/-  b\n|%\n--\n");
-    put("sur/b.hoon", "|%\n--\n");
-    put("mar/x.hoon", "/+  a, missing\n|_  *\n--\n");
-    assert.deepEqual(deskImportProblems(dir), [{ file: "mar/x.hoon", line: 1, import: "lib/missing" }]);
-    assert.deepEqual(deskImportProblems(dir, { "mar/umd.hoon": ["lib/a", "lib/cram"] }).slice(1), [
-      { file: "mar/umd.hoon (installed from base-dev)", line: 0, import: "lib/cram" },
-    ]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("a deleted library that a mark imports is reported", (t) => {
+  const dir = scratchDesk(t);
+  const put = (path, text) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  put("lib/a.hoon", "/-  b\n|%\n--\n");
+  put("sur/b.hoon", "|%\n--\n");
+  put("mar/x.hoon", "/+  a, missing\n|_  *\n--\n");
+  assert.deepEqual(deskImportProblems(dir), [{ file: "mar/x.hoon", line: 1, import: "lib/missing" }]);
+  assert.deepEqual(deskImportProblems(dir, { "mar/umd.hoon": ["lib/a", "lib/cram"] }).slice(1), [
+    { file: "mar/umd.hoon (installed from base-dev)", line: 0, import: "lib/cram" },
+  ]);
 });
