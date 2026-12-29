@@ -2068,6 +2068,88 @@
     (~(uni in live) ids.u.run)
   (turn (skim log |=([id=@ud *] (~(has in live) id))) head)
 ::
+::  Compare the complete row nouns and wire bytes to the standard JSON
+::  builders, including escaped keys, equal times and decimal boundaries.
+::
+++  test-rwkv-revlog-json-bytes
+  ^-  tang
+  =/  st  (saved rwkv-deck)
+  =/  stk  (~(got by stacks.st) %s1)
+  =/  itm  (~(got by items.stk) %c1)
+  =/  deck  (@tas 'a"b\\c')
+  =/  name  (@tas 'é\0a\09\01')
+  =/  last  (add ~1970.1.1 (mul ~s1 10.000.000.000))
+  =.  itm  itm(name name, last-review `last)
+  =.  stk  stk(name deck, items (~(put by *items) name itm), review-items ~)
+  =.  stacks.st  (~(put by *(map @tas stack)) deck stk)
+  =/  half  (div ~s1 2.000)
+  =/  cases=(list [@ud @da @da review-kind recall-grade])
+    :~  [0 ~1970.1.1 ~1970.1.1 %learn %again]
+        [999 (add ~1970.1.1 (dec half)) (add ~1970.1.1 +(half)) %relearn %hard]
+        [1.000 ~2000.1.1 ~2001.9.9..1.46.40 %review %good]
+        [9.999 fixed-now fixed-now %manual %easy]
+        [10.000 fixed-now fixed-now %review %good]
+        [999.999 fixed-now fixed-now %review %hard]
+        [1.000.000 fixed-now fixed-now %review %easy]
+        [9.007.199.254.740.991 (sub last ~s1) last %review %easy]
+    ==
+  =.  review-log.st
+    %+  roll  cases
+    |=  [[id=@ud shown=@da at=@da kind=review-kind grade=recall-grade] log=revlog]
+    (put:revlog-on log id [id [~zod deck name] grade kind shown at deck %default])
+  =.  next-review-id.st  9.007.199.254.740.992
+  =/  core  +:(on-load:~(. seer-agent bol) !>([%4 st]))
+  =/  actual  (peek-rwkv core)
+  ?>  ?=(%o -.actual)
+  =/  rows
+    %+  turn  (tap:revlog-on review-log.st)
+    |=  [id=@ud ev=review-event]
+    =,  enjs:format
+    %-  pairs
+    :~  ['id' (numb id)]
+        ['owner' [%s (scot %p owner.key.ev)]]
+        ['stack' [%s stack.key.ev]]
+        ['item' [%s item.key.ev]]
+        ['grade' [%s grade.ev]]
+        ['kind' [%s kind.ev]]
+        ['shown_at' (time shown-at.ev)]
+        ['answered_at' (time answered-at.ev)]
+    ==
+  =/  expected=json  [%o (~(put by p.actual) 'revlog' [%a rows])]
+  ;:  weld
+    (expect-eq !>(expected) !>(`json`actual))
+    (expect-eq !>((en:json:html expected)) !>((en:json:html actual)))
+  ==
+::
+++  test-rwkv-prediction-ties-and-errors
+  ^-  tang
+  =/  core  (do (rwkv-answered rwkv-deck ~[%c2]) [%set-rwkv-config (rwkv-on 200)])
+  =/  top  (head-of core)
+  =/  rows  '[{"owner":"~zod","stack":"s1","item":"c1","ppm":500000},{"owner":"~zod","stack":"s1","item":"c2","ppm":500000}]'
+  =/  sent  (post-predictions core 'ties' top rows ~ fixed-now)
+  =/  expected=rwkv-predictions
+    :-  top
+    :+  pinned-artifact  fixed-now
+    (malt ~[[`card-key`[~zod %s1 %c1] .~0.5] [`card-key`[~zod %s1 %c2] .~0.5]])
+  =/  before  (saved core.sent)
+  =/  receipt  (~(got by receipts.operating.before) [epoch.operating.before 'ties'])
+  =/  bad  (post-predictions core.sent 'malformed' top '[{' ~ fixed-now)
+  =/  stale  (post-predictions core.sent 'stale' +(top) rows ~ fixed-now)
+  =/  conflict  (need (de:json:html q:(need data.res.stale)))
+  ;:  weld
+    (expect-eq !>(200) !>((status res.sent)))
+    %+  expect-eq  !>((en:json:html (receipt-json:effects receipt 32.768)))
+    !>(`@t`q:(need data.res.sent))
+    (expect-eq !>(`expected) !>(predictions.before))
+    (expect-eq !>(400) !>((status res.bad)))
+    %+  expect-eq  !>((en:json:html (error-json:api 'invalid-predictions' 'predictions')))
+    !>(`@t`q:(need data.res.bad))
+    (expect-eq !>(before) !>((saved core.bad)))
+    (expect-eq !>(409) !>((status res.stale)))
+    (expect-eq !>('stale-predictions') !>((json-text conflict 'reason')))
+    (expect-eq !>(`expected) !>(predictions:(saved core.stale)))
+  ==
+::
 ::  the replay keeps each card's answers from its newest %learn on, and
 ::  only while the card is an item of one of our stacks whose last-review
 ::  is its newest answer: not a card whose last-review moved on (c), a
