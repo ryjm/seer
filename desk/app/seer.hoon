@@ -240,10 +240,8 @@
     |=  [=mark =vase]
     ^-  (quip card _this)
     ::  All poke ingress is local. Federation uses watches/facts.
-    ::  Reviewing an imported card emits a local copy poke. Eyre attributes
-    ::  unauthenticated requests to an anonymous identity, so the owner
-    ::  check applies to every mark except the HTTP request itself, which
-    ::  answers with a login redirect.
+    ::  eyre attributes unauthenticated requests to an anonymous identity,
+    ::  so the owner check exempts the http request that redirects to login.
     ~|  'seer-owner-action-required'
     ?>  ?|(=(our.bol src.bol) =(%handle-http-request mark))
     ::  older prediction commands could omit the artifact. reject
@@ -1324,8 +1322,8 @@
     ==
   ::  the review page's grade forms post here. the answer is recorded
   ::  only while the card it names is the review head at the
-  ::  head-revision it cites and grading it changes no other card in
-  ::  that event (+answer-refusal); a missing head-revision is an empty
+  ::  head-revision it cites and the grade and any copy can be applied
+  ::  together. a missing head-revision is an empty
   ::  one, which matches none. an older desk has no such route, so it
   ::  answers 404 and grades nothing.
   ::
@@ -2003,9 +2001,17 @@
     ?.  ?=([%stack @ ~] feed)  names
     ?.  (~(has by stacks.state) i.t.feed)  names
     (~(put in names) i.t.feed)
+  =/  disconnected=(set [@p @tas])
+    ?.  ?=(?(%subscriptions %stack %stack-browse) -.page)  ~
+    %-  ~(rep by stack-subs.state)
+    |=  [[[who=@p name=@tas] *] missing=(set [@p @tas])]
+    =/  =wire  /import/(scot %p who)/[name]
+    ?:  (~(has by wex.bol) [wire who %seer])  missing
+    (~(put in missing) [who name])
   %:  render:index
     our.bol  now.bol
     watched
+    disconnected
     stacks.state
     stack-subs.state
     captures.state
@@ -3192,9 +3198,7 @@
     =/  new-item=item  (create-item:effects src.bol now.bol act)
     ::  the card also takes the review slot under its name, and the queue
     ::  reads a slot as [author stack name] (+sm2-reviews). a slot it
-    ::  reads as another card keeps that card, and the name is in use:
-    ::  the copy an answer to a followed card sends here must not take
-    ::  another card out of the review queue
+    ::  reads as another card keeps that card, and the name is in use
     ::
     =/  slot=(unit item)
       ?~(existing ~ (~(get by review-items.u.existing) name.act))
@@ -3298,6 +3302,23 @@
     =/  is-owner=?  =(our.bol owner.act)
     =/  stk  (need (context-stack owner.act stak.act))
     =/  =item  (~(got by items.stk) item.act)
+    ::  run the copy under the answer's receipt before recording the grade
+    ::
+    =^  moves  state
+      ?:  is-owner  [~ state]
+      =/  new-act=action
+        :*  %new-item
+            owner.act
+            our.bol
+            stak.act
+            name.item
+            title.content.item
+            [read=*rule:clay write=*rule:clay]
+            front.content.item
+            back.content.item
+        ==
+      (poke-seer-action new-act)
+    ?^  failure.operating.state  [~ state]
     =/  rkey=card-key  [owner.act stak.act item.act]
     =/  kind=review-kind
       ?.  =(0 box.learn.item)  %review
@@ -3316,28 +3337,8 @@
       =/  version  (~(get by versions.operating.state) key)
       ?~  version  learning.state
       (record-grade:memory our.bol now.bol key u.version answer.act learning.state)
+    ?.  is-owner  [moves state]
     =<  abet
-    ?.  is-owner
-      =/  new-act=action
-        :*  %new-item
-            owner.act
-            our.bol
-            stak.act
-            name.item
-            title.content.item
-            [read=*rule:clay write=*rule:clay]
-            front.content.item
-            back.content.item
-        ==
-      %-  emit
-      :*  %pass
-          /stacks
-          %agent
-          [our.bol %seer]
-          %poke
-          %seer-action
-          (command-vase epoch.operating.state (local-operation new-act) new-act)
-      ==
     %.  [item answer.act]
     %~  update-learn  stack-emit  stk
       %update-review
@@ -5880,9 +5881,19 @@
   =/  added=items
     %-  ~(rep by items.stk)
     |=  [[id=@tas =item] queued=items]
+    ::  older copies kept the publisher's slot for a local card.
+    ::  leave slots naming other cards alone.
+    ::
+    =/  slot  (~(get by review-items.stk) id)
+    ?^  slot
+      ?.  ?&  =([our.bol id] [author.content.item name.item])
+              =(id name.u.slot)
+              !=(our.bol author.content.u.slot)
+          ==
+        queued
+      (~(put by queued) id item)
     ?~  last-review.item  queued
     ?:  (lth now.bol (add u.last-review.item interval.learn.item))  queued
-    ?:  (~(has by review-items.stk) id)  queued
     (~(put by queued) id item)
   ?:  =(~ added)  $(rows t.rows)
   =/  due  (~(uni by review-items.stk) added)

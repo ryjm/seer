@@ -21,7 +21,7 @@
   (decode-packed-read agent-read raw)
 ::
 ++  index-page
-  |=  [tree=(set entity-key) after=(unit entity-key) limit=@ud]
+  |=  [tree=(set entity-key) after=(unit entity-key) limit=@ud within=(unit (set entity-key))]
   ^-  (list entity-key)
   ?:  =(0 limit)  ~
   ?~  tree  ~
@@ -30,6 +30,8 @@
   =/  left  $(tree l.tree)
   =/  remaining  (sub limit (lent left))
   ?:  =(0 remaining)  left
+  ?:  ?&(?=(^ within) !(~(has in u.within) n.tree))
+    (weld left $(tree r.tree, after ~, limit remaining))
   (weld left [n.tree $(tree r.tree, after ~, limit (dec remaining))])
 ::
 ++  select-json
@@ -72,24 +74,17 @@
     ?~  context.query
       (fall (~(get by read-indexes.control) scope) *agent-read-index)
     (fall (~(get by context-index.control) u.context.query) *agent-read-index)
-  ::  Only a status-filtered list scans the whole scope. Exact IDs
-  ::  already have a status in the indexed row summary.
-  =/  scan-status=(unit @tas)
-    ?:(?&(?=(^ context.query) ?=(~ id.query)) status.query ~)
-  =/  page-index=agent-read-index
-    ?^  scan-status
-      ?:  (gth total.index 64)  index
-      =/  selected
-        %+  skim  ~(tap in keys.index)
-        |=  key=entity-key
-        =/  source  (~(get by contexts.data.view) id.key)
-        ?~  source  %.n
-        =(u.scan-status ?:(active.u.source status.u.source %archived))
-      index(keys (silt selected), total (lent selected))
-    ?.  =(%orientation kind.query)  index
-    %-  fall
-    :_  *agent-read-index
-    (~(get by read-indexes.control) scope(status `%open))
+  ::  for a scoped status list, walk the smaller index in key order
+  ::  and count only keys in both towards the page limit.
+  ::
+  =/  [page-index=agent-read-index within=(unit (set entity-key))]
+    ?:  ?&(?=(^ context.query) ?=(~ id.query) ?=(^ status.query))
+      =/  matching  (fall (~(get by read-indexes.control) scope) *agent-read-index)
+      ?:  (lth total.matching total.index)  [matching `keys.index]
+      [index `keys.matching]
+    ?.  =(%orientation kind.query)  [index ~]
+    :-  (fall (~(get by read-indexes.control) scope(status `%open)) *agent-read-index)
+    ~
   =/  exact-key=(unit entity-key)
     ?~  id.query  ~
     ?:  =(%orientation kind.query)  ~
@@ -623,8 +618,6 @@
     ^-  json
     ?.  ?=(~ (agent-read-error query))
       (error 'invalid-query')
-    ?:  ?&(?=(^ scan-status) (gth total.index 64))
-      (error 'limit-exceeded')
     ?:  ?&  =(%card kind.query)
             ?=(~ (agent-stack our (fall owner.query our) (need stack.query) view))
         ==
@@ -643,7 +636,10 @@
             =(fingerprint fingerprint.u.decoded)
         ==
       (error 'snapshot-expired')
-    ?.  ?~(decoded %.y (~(has in keys.page-index) after.u.decoded))
+    ?.  ?~  decoded  %.y
+        ?&  (~(has in keys.page-index) after.u.decoded)
+            ?~(within %.y (~(has in u.within) after.u.decoded))
+        ==
       (error 'invalid-query')
     =/  after=(unit entity-key)  ?~(decoded ~ `after.u.decoded)
     ?:  =(`watermark since.query)
@@ -652,7 +648,7 @@
       (error 'limit-exceeded')
     =/  candidates=(list entity-key)
       ?~  exact-key
-        (index-page keys.page-index after +(limit.query))
+        (index-page keys.page-index after +(limit.query) within)
       =/  key  u.exact-key
       ?:  ?&(?=(^ context.query) !(~(has in keys.index) key))  ~
       =/  summary  (~(get by read-summaries.control) key)
