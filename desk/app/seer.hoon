@@ -251,6 +251,7 @@
     =/  batch  ?&(=(%seer-action mark) ?=([@ @ @ @ @ %rwkv-predictions *] q.vase))
     =/  decoded  ?:(batch ((soft command) q.vase) ~)
     ?:  ?&(batch ?=(~ decoded))  [~ this]
+    =/  prior  state
     =^  cards  state
       ?+    mark  (on-poke:def mark vase)
           %noun
@@ -282,7 +283,7 @@
         =/  target  (crip (en-urlt:html (trip url.request.inbound-request)))
         (login-redirect:gen request.inbound-request(url target))
       ==
-    =^  more  state  flush:sc
+    =^  more  state  (flush:sc prior)
     [(weld cards more) this]
   ::
   ++  on-watch
@@ -309,9 +310,10 @@
     =.  operating.state  operating.state(changed ~, failure ~)
     ?:  ?=([%seer-toil ?(%question %change) @ @ ~] wire)
       ?.  =(our.bol src.bol)  [~ this]
+      =/  prior  state
       =^  cards  state  (take-toil:sc i.t.wire i.t.t.wire i.t.t.t.wire sign)
       =.  operating.state  operating.state(changed ~, failure ~)
-      =^  more  state  flush:sc
+      =^  more  state  (flush:sc prior)
       [(weld cards more) this]
     =/  current-fetch
       ?.  ?=([%shared-fetch @ @ ~] wire)  %.y
@@ -401,6 +403,19 @@
   ++  on-arvo
     |=  [=wire =sign-arvo]
     ^-  (quip card _this)
+    =/  prior  state
+    ?:  ?=([%seer-renew-cooldown @ @ ~] wire)
+      ?.  ?=([%behn %wake ~] sign-arvo)  [~ this]
+      =/  provider  ((soft ai-provider) (slav %tas i.t.wire))
+      ?~  provider  [~ this]
+      =/  slot  (~(get by accounts.state) u.provider)
+      ?~  slot  [~ this]
+      ?.  ?&  =(serial.renewal.u.slot (slav %ud i.t.t.wire))
+              =(%renew (renewal-state:oa u.slot now.bol))
+          ==
+        [~ this]
+      =^  cards  state  (flush:sc prior)
+      [cards this]
     =.  operating.state  operating.state(changed ~, failure ~)
     =/  before  observation-view:sc
     =^  cards  state
@@ -462,7 +477,7 @@
     =?  operating.state  ?=(^ act)
       (track-agent-state our.bol now.bol u.act before observation-view:sc operating.state)
     =.  operating.state  operating.state(changed ~, failure ~)
-    =^  more  state  flush:sc
+    =^  more  state  (flush:sc prior)
     [(weld cards more) this]
   ::
   ++  on-save  !>([%4 state])
@@ -519,7 +534,7 @@
     =^  reviews  state  requeue-overdue-reviews:sc
     ::  As on a normal wake, the event ends after tracking its changes.
     =.  operating.state  operating.state(changed ~, failure ~)
-    =^  cards  state  flush:sc
+    =^  cards  state  (flush:sc *seer-state)
     ::  Gall retains watches across upgrades. Remove pre-guard listeners
     ::  before even the expiry facts above, once per ship and feed.
     =/  stale=(set [ship path])
@@ -636,6 +651,7 @@
 =|  $:  cards=(list card)
         system-authorized=$~(%.n ?)
         operator-authorized=$~(%.n ?)
+        login-exchange=(unit [id=@tas attempt=@ud])
         form-fields=(map @t @t)
         form-fence=(unit @)
         htmx-request=$~(%.n ?)
@@ -744,13 +760,6 @@
   ?:  ?=(%delete-stack -.del)
     (emil (~(fact-kick agentio bol) feed event))
   (emit [%give %fact ~[feed] event])
-::
-++  emit-action
-  |=  =action
-  %-  emil
-  :~
-    [%pass /action %agent [our.bol %seer] %poke %seer-action (command-vase epoch.operating.state (local-operation action) action)]
-  ==
 ::
 ++  emil
   |=  rac=(list card)
@@ -2911,7 +2920,7 @@
       reason      %invalid-command
       effect      %none
       authority   ?:(system-authorized %system ?:(operator-authorized %operator %planner))
-      work        (work-key our.bol payload.cmd)
+      work        ?~(login-exchange (work-key our.bol payload.cmd) `[%login our.bol %root id.u.login-exchange])
       revision    revision.operating.state
       at          now.bol
     ==
@@ -2959,7 +2968,7 @@
     (retain-receipt receipt(status %budget-exhausted, reason %receipt-limit) ~)
   =/  keys  ~(tap in changed.operating.state)
   =/  limit
-    ?:  ?=(?(%new-stack %copy-stack %delete-stack %review-stack) -.payload.cmd)
+    ?:  ?=(?(%new-stack %import-file %copy-stack %delete-stack %review-stack) -.payload.cmd)
       stack-entity-limit
     256
   ?:  ?&  (gth (lent keys) limit)
@@ -3134,6 +3143,8 @@
   ^-  (quip card _state)
   =/  before  observation-view
   =^  moves  state  (apply-seer-action act)
+  ::  the nested new-stack already tracked and indexed the imported rows.
+  ?:  ?=(%import-file -.act)  [moves state]
   =.  operating.state
     (track-agent-state our.bol now.bol act before observation-view operating.state)
   ::  Tracking the approval stamps the card with its provenance. Pin
@@ -3416,7 +3427,10 @@
       ==
     =.  accounts.state  (~(put by accounts.state) provider.act slot)
     =.  catalog-pending.state  (~(put in catalog-pending.state) provider.act)
-    [cancels state]
+    ?~  login-exchange  [cancels state]
+    ::  The outer account import tracks the login and any fenced work together.
+    =^  more  state  $(act [%finish-login id.u.login-exchange attempt.u.login-exchange])
+    [(weld cancels more) state]
       %rotate-account
     =/  slot  (~(get by accounts.state) provider.act)
     ?~  slot  (fail-action %blocked %account-missing)
@@ -4552,9 +4566,10 @@
 ::  concurrency bounds allow. each dispatch is its own recorded command.
 ::
 ++  flush
+  |=  prior=seer-state
   ^-  (quip card _state)
   ?:  (gte receipt-count.operating.state 4.096)  [~ state]
-  =^  renewals  state  start-renewals
+  =^  renewals  state  (start-renewals prior)
   =^  logins  state  dispatch-logins
   =^  provider  state  dispatch-provider-work
   =^  fetches  state  dispatch-fetches
@@ -4579,6 +4594,7 @@
   =(%usable (renewal-state:oa u.slot now.bol))
 ::
 ++  start-renewals
+  |=  prior=seer-state
   ^-  (quip card _state)
   =/  providers=(list ai-provider)  ~[%codex %claude]
   =|  moves=(list card)
@@ -4587,8 +4603,17 @@
   =/  provider  i.providers
   =/  slot  (~(get by accounts.state) provider)
   ?~  slot  $(providers t.providers)
-  ?.  ?&(=(%renew (renewal-state:oa u.slot now.bol)) (provider-demand provider))
+  =/  phase  (renewal-state:oa u.slot now.bol)
+  ?.  ?&(?=(?(%renew %cooldown) phase) (provider-demand provider))
     $(providers t.providers)
+  ?:  =(%cooldown phase)
+    ::  arm once on entry or newly pending work. reload has no prior slot.
+    ?:  ?&  =(slot (~(get by accounts.prior) provider))
+            (provider-demand(state prior) provider)
+        ==
+      $(providers t.providers)
+    =/  route  /seer-renew-cooldown/(scot %tas provider)/(scot %ud serial.renewal.u.slot)
+    $(providers t.providers, moves [(wait-card:net route retry-at.renewal.u.slot) moves])
   =/  serial  +(serial.renewal.u.slot)
   =/  deadline  (add now.bol renewal-window:oa)
   =.  accounts.state
@@ -5450,19 +5475,18 @@
         (system-command [%fail-login id attempt ?:((gte status 500) %unreachable %denied)])
       =/  granted  (parse-token-response:oa provider.req now.bol body)
       ?~  granted  (system-command [%fail-login id attempt %invalid-login-challenge])
-      =^  moves  state
-        %-  system-command
-        :*  %import-account
-            provider.req
-            %oauth
-            access.u.granted
-            refresh.u.granted
-            ?:(=('' account.u.granted) label.u.granted account.u.granted)
-            expires.u.granted
-            scopes.u.granted
-        ==
-      =^  more  state  (system-command [%finish-login id attempt])
-      [(weld moves more) state]
+      ::  only this response owns the working attempt. finish it under
+      ::  the same admission as the validated account import.
+      %-  system-command(login-exchange `[id attempt])
+      :*  %import-account
+          provider.req
+          %oauth
+          access.u.granted
+          refresh.u.granted
+          ?:(=('' account.u.granted) label.u.granted account.u.granted)
+          expires.u.granted
+          scopes.u.granted
+      ==
     ==
   ==
 ::
@@ -6285,11 +6309,8 @@
     ;~(plug (star prn) ;~(pfix tab (most tab (star prn))))
   ?~  items  (fail-action %invalid %invalid-import-row)
   =/  filtered  (murn u.items |*(a=(unit *) a))
-  ::  Refuse here rather than acknowledge a self-poke that cannot fit.
   =/  rows  (molt filtered)
   ?:  (gte (bounded-item-count:effects rows stack-entity-limit) stack-entity-limit)
     (fail-action %budget-exhausted %affected-limit)
-  =<  abet
-  %-  emit-action
-  [%new-stack id name rows]
+  (poke-seer-action [%new-stack id name rows])
 --

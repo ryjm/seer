@@ -8,7 +8,7 @@
 ::    -test /=seer=/tests ~
 ::
 /-  *seer, mcp
-/+  *test, *seer, effects=seer-effects, net=seer-net, oa=seer-oauth, ev=seer-evidence
+/+  *test, *seer, effects=seer-effects, net=seer-net, oa=seer-oauth, ev=seer-evidence, api=seer-mcp
 /=  seer-agent  /app/seer
 /=  index  /app/seer/index
 /=  stream  /tests/seer-net
@@ -2852,6 +2852,57 @@
     (expect-eq !>('replay-expired') !>((json-text (peek-receipt core late) 'status')))
   ==
 ::
+++  test-mcp-replay-after-catalog-refresh
+  ^-  tang
+  =/  core  (connect ag %codex)
+  =/  args=(map @t argument:tool:mcp)
+    %-  my
+    :~  ['schema_version' %number 3]
+        ['idempotency_epoch' %string (peek-epoch core)]
+        ['operation_id' %string 'draft']
+        ['change_id' %string 'first']
+        ['target' %string 'library']
+        ['model_id' %string 'codex-test']
+        ['prompt' %string 'Add a card']
+    ==
+  =/  check
+    |=  [c=agent:gall input=(map @t argument:tool:mcp)]
+    =/  query  (scot %uv (jam [fixed-now 'draft' ~]))
+    =/  res  (on-peek:c /x/operation-result/[query])
+    ?>  ?=([~ ~ *] res)
+    (mutation-replay:api %request-change input (need ((soft json) q.q.u.u.res)))
+  =/  prepare
+    |=  c=agent:gall
+    =/  model  (~(get by models:(peek-ai c)) %codex-test)
+    (make-command fixed-now 'draft' (mutation-action:api %request-change ~zod args model))
+  =/  first  (check core args)
+  =/  cmd  (prepare core)
+  =/  native  (do-command core cmd)
+  =.  core  (do-command core cmd(submission submission.first))
+  =/  receipt  (peek-receipt core cmd)
+  =/  refresh
+    |=  [c=agent:gall slug=@t]
+    =^  cards  c  (run c [%refresh-catalog %codex])
+    +:(on-arvo:c (need (wire-headed cards %seer-catalog)) (finished 200 ~ (catalog-body slug 'Test')))
+  =/  updated  (refresh (when core (add fixed-now ~s1)) 'test')
+  =/  rebuilt  (prepare updated)
+  =/  removed  (refresh updated 'other')
+  =/  changed  (~(put by args) 'prompt' [%string 'Different'])
+  =/  conflict  (need replay:(check removed changed))
+  =/  retired  (do removed [%retire-operation-epoch ~])
+  ;:  weld
+    (expect-eq !>(~) !>(replay.first))
+    (expect-eq !>('ok') !>((json-text receipt 'status')))
+    (expect-eq !>(~) !>(replay:(check native args)))
+    (expect-eq !>(%.n) !>(=(digest.cmd digest.rebuilt)))
+    (expect-eq !>(`receipt) !>(replay:(check updated args)))
+    (expect-eq !>(%.n) !>((~(has by models:(peek-ai removed)) %codex-test)))
+    (expect-eq !>(`receipt) !>(replay:(check removed args)))
+    (expect-eq !>('operation-digest-conflict') !>((json-text conflict 'reason')))
+    (expect-eq !>((peek-receipt removed rebuilt)) !>(conflict))
+    (expect-eq !>('replay-expired') !>((json-text (need replay:(check retired args)) 'status')))
+  ==
+::
 ++  test-retirement-distinguishes-issued-provider-work
   ^-  tang
   =/  core  core:connected-question
@@ -2986,8 +3037,7 @@
     (expect-eq !>(%.y) !>(?=(^ (peek-stack open %s1))))
   ==
 ::
-::  Give the file importer a tab-separated file through its two Clay
-::  reads, then deliver the actual %new-stack poke it sends itself.
+::  give the importer a tab-separated file through its two clay reads.
 ::
 ++  import-lines
   |=  lines=wain
@@ -2995,7 +3045,7 @@
 ::
 ++  import-bulk
   |=  [initial=agent:gall file=@ta data=$%([%txt wain] [%js @t])]
-  ^-  [status=@tas reason=@tas pokes=@ud cards=@ud]
+  ^-  [status=@tas reason=@tas stacks=@ud cards=@ud]
   =/  attempt
     |.
     =/  core  initial
@@ -3004,12 +3054,23 @@
     =/  receipt  (~(got by receipts.operating:(saved core)) [epoch.cmd operation.cmd])
     =/  replay  (on-poke:core %seer-action !>(cmd))
     ?>  ?&(=(~ (passes -.replay)) =((saved core) (saved +.replay)))
-    =/  sent  (passes moves)
-    ?~  sent  [status.receipt reason.receipt 0 0]
-    ?>  ?=([[%pass [%action ~] %agent [%0 %seer] %poke %seer-action *] ~] sent)
-    =.  core  +:(on-poke:core %seer-action q.cage.task.q.i.sent)
-    =/  imported  (peek-stack core %bulk)
-    [status.receipt reason.receipt 1 ?~(imported 0 ~(wyt by items.u.imported))]
+    ?>  ?&(=(~ (passes moves)) =(%import-file action.receipt))
+    ?>  =(+(receipt-count.operating:(saved initial)) receipt-count.operating:(saved core))
+    ?.  =(%ok status.receipt)
+      ?>  ?&  =(%none effect.receipt)
+              =(~ after.receipt)
+              =((peek-stack initial %bulk) (peek-stack core %bulk))
+          ==
+      [status.receipt reason.receipt 0 0]
+    =/  imported  (need (peek-stack core %bulk))
+    =/  count  ~(wyt by items.imported)
+    ?>  ?=([[%give %fact [[%seer-primary ~] ~] %seer-primary-delta *] ~] moves)
+    ?>  =([%add-stack ~zod imported] !<(primary-delta q.cage.p.i.moves))
+    ?>  ?&  =(%committed effect.receipt)
+            =(+(count) (lent after.receipt))
+            (lien after.receipt |=(f=entity-precondition =([%stack ~zod %root %bulk] key.f)))
+        ==
+    [status.receipt reason.receipt 1 count]
   =/  result
     %+  mink  [attempt %9 2 %0 1]
     |=  [ref=* pax=*]
@@ -3020,6 +3081,13 @@
     ==
   ?>  ?=(%0 -.result)
   ;;([@tas @tas @ud @ud] product.result)
+::
+++  test-import-file-last-receipt
+  ^-  tang
+  =/  st  (saved ag)
+  =/  core  (load-state st(receipt-count.operating 4.095))
+  =/  lines  (turn (gulf 1 256) |=(i=@ud (crip "Question {<i>}\09Answer")))
+  (expect-eq !>([%ok %ok 1 256]) !>((import-bulk core %bulk %txt lines)))
 ::
 ++  test-import-file-name-conflict
   ^-  tang
@@ -3144,7 +3212,7 @@
     (expect-eq !>([%ok %ok 1 2]) !>((import-bulk ag %bulk %js text)))
     (expect-eq !>([%invalid %invalid-utf8 0 0]) !>((import-bulk ag %bulk %js bad)))
     (expect-eq !>([%invalid %invalid-utf8 0 0]) !>((import-lines ~['First\09one' bad])))
-    (expect-eq !>([%invalid 0 0]) !>([status.nul pokes.nul cards.nul]))
+    (expect-eq !>([%invalid 0 0]) !>([status.nul stacks.nul cards.nul]))
   ==
 ::
 ++  test-stack-budget-file
@@ -3694,6 +3762,50 @@
     (expect-eq !>(~) !>((passes stale)))
     (expect-eq !>(`in-one-hour) !>(expires.after))
     (expect-eq !>(%.n) !>(renewing.after))
+  ==
+::
+++  test-renewal-cooldown-wake
+  ^-  tang
+  =/  soon  (add fixed-now ~m3)
+  =/  core  (do ag [%import-account %claude %oauth 'a' 'r' 'acct' `soon ''])
+  =/  route  /seer-renew-cooldown/claude/1
+  =/  due  (add fixed-now renewal-cooldown:oa)
+  =/  terminal  (on-arvo:core /seer-renew/claude/1 (finished 401 ~ ''))
+  =/  st  (saved core)
+  =/  idle  (load-state st(catalog-pending ~))
+  =^  quiet  idle  (on-arvo:idle /seer-renew/claude/1 cancelled)
+  =^  demand  idle  (run idle [%refresh-catalog %claude])
+  =^  failed  core  (on-arvo:core /seer-renew/claude/1 (finished 503 ~ ''))
+  =/  early  (on-arvo:core route wake)
+  =/  old  (on-arvo:core /seer-renew-deadline/claude/1 wake)
+  =/  ready  (when core due)
+  =/  stale  (on-arvo:ready /seer-renew-cooldown/claude/0 wake)
+  =^  retried  ready  (on-arvo:ready route wake)
+  =/  duplicate  (on-arvo:ready route wake)
+  ;:  weld
+    (expect-eq !>(~) !>((waits -.terminal)))
+    (expect-eq !>(~) !>((waits quiet)))
+    (expect-eq !>(`due) !>((wait-on demand route)))
+    (expect-eq !>(~[[route due]]) !>((waits failed)))
+    (expect-eq !>(~) !>((passes :(weld -.early -.old -.stale -.duplicate))))
+    (expect-eq !>(%.y) !>(?=(^ (request-on retried /seer-renew/claude/2))))
+    (expect-eq !>(`(add due renewal-window:oa)) !>((wait-on retried /seer-renew-deadline/claude/2)))
+  ==
+::
+++  test-reload-renewal-cooldown
+  ^-  tang
+  =/  soon  (add fixed-now ~m3)
+  =/  core  (do ag [%import-account %claude %oauth 'a' 'r' 'acct' `soon ''])
+  =.  core  +:(on-arvo:core /seer-renew/claude/1 cancelled)
+  =/  due  (add fixed-now renewal-cooldown:oa)
+  =/  early  (on-load:ag on-save:core)
+  =/  later  ~(. seer-agent %*(. bol now due))
+  =/  expired  (on-load:later on-save:core)
+  ;:  weld
+    (expect-eq !>(`due) !>((wait-on -.early /seer-renew-cooldown/claude/1)))
+    (expect-eq !>(~) !>((requests -.early)))
+    (expect-eq !>(%.y) !>(?=(^ (request-on -.expired /seer-renew/claude/2))))
+    (expect-eq !>(~) !>((wait-on -.expired /seer-renew-cooldown/claude/1)))
   ==
 ::
 ++  test-renewal-wake-after-sign-out
@@ -4637,6 +4749,7 @@
     (expect-eq !>(codex-token-url:oa) !>(url.exchange))
     (expect-eq !>(%.y) !>(?=(^ (find "code=code-1" form))))
     (expect-eq !>(%.y) !>(?=(^ (find "code_verifier=ver-1" form))))
+    (expect-eq !>(+(receipt-count.operating.current)) !>(receipt-count.operating:(saved core)))
     (expect-eq !>(%done) !>(status.done))
     (expect-eq !>('') !>(auth-url.done))
     (expect-eq !>('') !>(user-code.done))
@@ -4773,6 +4886,37 @@
     (expect-eq !>((login normal)) !>((login (do normal clear))))
     (expect-eq !>(%working) !>(status:(login restarted)))
     (expect-eq !>([%done 'user-1']) !>((result fresh)))
+  ==
+::
+++  test-login-exchange-last-receipt
+  ^-  tang
+  =/  core  (do ag [%request-login %login-claude %claude])
+  =/  keys  (pkce:oa eny:bol)
+  =.  core  (do core [%submit-login-code %login-claude (rap 3 'code-1#' state.keys ~)])
+  =/  manual  (do core [%import-account %claude %api-key 'opaque' '' 'manual' ~ ''])
+  =/  st  (saved core)
+  =.  core  (load-state st(receipt-count.operating 4.095))
+  =/  reply  (finished 200 ~ claude-token-body)
+  =/  stale  +:(on-arvo:core (login-wire %login-claude %exchange 2) reply)
+  =.  core  +:(on-arvo:core (login-wire %login-claude %exchange 1) reply)
+  =/  job  (need (peek-work core %login %root %login-claude))
+  =/  control  operating:(saved core)
+  =/  imports
+    %+  skim  ~(val by receipts.control)
+    |=(r=operation-receipt =(%import-account action.r))
+  ?>  ?=([* ~] imports)
+  =/  receipt  i.imports
+  ;:  weld
+    (expect-eq !>(%api-key) !>(method:(~(got by (peek-accounts manual)) %claude)))
+    (expect-eq !>(%working) !>(status:(~(got by (peek-logins manual)) %login-claude)))
+    (expect-eq !>(~) !>((peek-accounts stale)))
+    (expect-eq !>(%oauth) !>(method:(~(got by (peek-accounts core)) %claude)))
+    (expect-eq !>(%done) !>(status:(~(got by (peek-logins core)) %login-claude)))
+    (expect-eq !>(%succeeded) !>(execution.job))
+    (expect-eq !>(4.096) !>(receipt-count.control))
+    (expect-eq !>(+(revision.operating.st)) !>(revision.control))
+    (expect-eq !>([%ok `1 1]) !>([status.receipt attempt.receipt (lent after.receipt)]))
+    (expect-eq !>(`[%login ~zod %root %login-claude]) !>(work.receipt))
   ==
 ::
 ++  test-late-login-completion
