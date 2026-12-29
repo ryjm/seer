@@ -5,7 +5,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  realpathSync, rmdirSync, rmSync, writeFileSync,
+  realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,7 +99,7 @@ test("the build refuses weights other than the pinned file before it builds anyt
 
 // Exercise publication without a toolchain or download. The stand-in
 // compiler emits its input verbatim, then changes the original checkout.
-test("publication locks both directories and packages exactly the compiled source", (t) => {
+function publicationFixture(t) {
   const work = mkdtempSync(join(tmpdir(), "rwkv publication "));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const bin = join(work, "tools");
@@ -137,6 +137,38 @@ test("publication locks both directories and packages exactly the compiled sourc
     '  *) exit 44 ;;',
     'esac');
   const env = { PATH: bin + ":" + process.env.PATH, CARGO_HOME: work, HOME: work, OUT: out, SOURCE: source };
+  return { work, bin, engine, out, source, original, build, env };
+}
+
+test("only verified regular weights bypass curl", (t) => {
+  const { work, bin, out, source, original, build, env } = publicationFixture(t);
+  const weights = join(out, "weights.bin");
+  const downloaded = join(work, "downloaded");
+  stub(bin, "curl", 'touch "$HOME/downloaded"', 'printf weights >"$4"');
+  function rebuild(expectDownload) {
+    writeFileSync(source, original);
+    rmSync(downloaded, { force: true });
+    const result = spawnSync(build, [out], { env, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(downloaded), expectDownload);
+    assert.ok(lstatSync(weights).isFile());
+    assert.equal(readFileSync(weights, "utf8"), "weights");
+  }
+
+  writeFileSync(weights, "weights");
+  rebuild(false);
+  writeFileSync(weights, "wrong");
+  rebuild(true);
+  const target = join(work, "target-weights");
+  writeFileSync(target, "weights");
+  rmSync(weights);
+  symlinkSync(target, weights);
+  rebuild(true);
+  assert.equal(readFileSync(target, "utf8"), "weights");
+});
+
+test("publication locks both directories and packages exactly the compiled source", (t) => {
+  const { work, bin, engine, out, source, original, build, env } = publicationFixture(t);
   const result = spawnSync(build, [out], { env, encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 0, result.stderr);
   const bytes = name => readFileSync(join(out, name));

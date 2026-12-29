@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Checks tools/build-rwkv-artifact end to end. Slow: each check is a full
-# build, and every build downloads the weights. All work happens under a
-# directory whose name contains a space. Exits non-zero at the first check
-# that fails.
+# Check independent builds in parallel under a directory whose name contains a space.
 set -euo pipefail
 export LC_ALL=C
 
@@ -47,58 +44,86 @@ for crate in serde serde_core serde_json itoa memchr zmij; do
 done
 pass "license, notices, dependency licenses and source sit beside engine.wasm"
 
-# Publication must replace links without writing through them.
-mkdir "$work/alias"
-ln -s weights.bin "$work/alias/engine.wasm"
-"$root/tools/build-rwkv-artifact" "$work/alias" >"$work/alias.log" 2>&1 ||
-  fail "alias build: $(tail -3 "$work/alias.log")"
-for name in engine.wasm weights.bin manifest.json; do
-  cmp -s "$work/reference/$name" "$work/alias/$name" || fail "alias changed $name"
-done
-pass "publication replaces links without overwriting verified files"
-
 mkdir "$work/unpacked"
 tar -xf "$work/reference/rwkv-engine-source.tar" -C "$work/unpacked"
-"$work/unpacked/tools/build-rwkv-artifact" "$work/from-source" >"$work/from-source.log" 2>&1 ||
-  fail "build from rwkv-engine-source.tar: $(tail -5 "$work/from-source.log")"
-cmp -s "$work/reference/engine.wasm" "$work/from-source/engine.wasm" ||
-  fail "rwkv-engine-source.tar does not rebuild the same engine.wasm"
-pass "rwkv-engine-source.tar rebuilds engine.wasm byte for byte from a path with spaces"
+mkdir "$work/unpacked-cfg"
+tar -xf "$work/reference/rwkv-engine-source.tar" -C "$work/unpacked-cfg"
 
-mkdir -p "$work/unpacked/.cargo"
-printf '[profile.release]\nopt-level = "s"\n' >"$work/unpacked/.cargo/config.toml"
-if "$work/unpacked/tools/build-rwkv-artifact" "$work/config-profile" >"$work/config-profile.log" 2>&1; then
-  fail "a Cargo config with another release profile built and pinned"
-fi
-[ ! -e "$work/config-profile/manifest.json" ] || fail "a refused build left a manifest"
-grep -q 'pinned in rwkv-engine/engine.wasm.sha256' "$work/config-profile.log" ||
-  fail "unexpected failure: $(tail -3 "$work/config-profile.log")"
-pass "a Cargo config that changes the release profile fails the pinned digest, no manifest"
+pids=()
+(
+  # Publication must replace links without writing through them.
+  mkdir "$work/alias"
+  ln -s weights.bin "$work/alias/engine.wasm"
+  "$root/tools/build-rwkv-artifact" "$work/alias" >"$work/alias.log" 2>&1 ||
+    fail "alias build: $(tail -3 "$work/alias.log")"
+  for name in engine.wasm weights.bin manifest.json; do
+    cmp -s "$work/reference/$name" "$work/alias/$name" || fail "alias changed $name"
+  done
+  pass "publication replaces links without overwriting verified files"
+) &
+pids+=("$!")
 
-if CARGO_PROFILE_RELEASE_OPT_LEVEL=s "$root/tools/build-rwkv-artifact" "$work/env-profile" \
-  >"$work/env-profile.log" 2>&1; then
-  fail "CARGO_PROFILE_RELEASE_OPT_LEVEL=s built and pinned"
-fi
-[ ! -e "$work/env-profile/manifest.json" ] || fail "a refused build left a manifest"
-pass "CARGO_PROFILE_RELEASE_OPT_LEVEL is refused, no manifest"
+(
+  "$work/unpacked/tools/build-rwkv-artifact" "$work/from-source" >"$work/from-source.log" 2>&1 ||
+    fail "build from rwkv-engine-source.tar: $(tail -5 "$work/from-source.log")"
+  cmp -s "$work/reference/engine.wasm" "$work/from-source/engine.wasm" ||
+    fail "rwkv-engine-source.tar does not rebuild the same engine.wasm"
+  pass "rwkv-engine-source.tar rebuilds engine.wasm byte for byte from a path with spaces"
+) &
+pids+=("$!")
 
-CARGO_ENCODED_RUSTFLAGS= RUSTFLAGS=-Copt-level=1 CARGO_TARGET_DIR="$work/target flags" \
-  "$root/tools/build-rwkv-artifact" "$work/ambient-flags" >"$work/ambient-flags.log" 2>&1 ||
-  fail "build with ambient rustflags: $(tail -5 "$work/ambient-flags.log")"
-cmp -s "$work/reference/engine.wasm" "$work/ambient-flags/engine.wasm" ||
-  fail "ambient RUSTFLAGS or an empty CARGO_ENCODED_RUSTFLAGS changed engine.wasm"
-no_host_paths "$work/ambient-flags/engine.wasm"
-pass "an empty CARGO_ENCODED_RUSTFLAGS and other RUSTFLAGS change nothing"
+(
+  mkdir -p "$work/unpacked-cfg/.cargo"
+  printf '[profile.release]\nopt-level = "s"\n' >"$work/unpacked-cfg/.cargo/config.toml"
+  if "$work/unpacked-cfg/tools/build-rwkv-artifact" "$work/config-profile" >"$work/config-profile.log" 2>&1; then
+    fail "a Cargo config with another release profile built and pinned"
+  fi
+  [ ! -e "$work/config-profile/manifest.json" ] || fail "a refused build left a manifest"
+  grep -q 'pinned in rwkv-engine/engine.wasm.sha256' "$work/config-profile.log" ||
+    fail "unexpected failure: $(tail -3 "$work/config-profile.log")"
+  pass "a Cargo config that changes the release profile fails the pinned digest, no manifest"
+) &
+pids+=("$!")
 
-mkdir -p "$work/cwd/target-rel/wasm32-unknown-unknown/release"
-ln -s "$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd)" "$work/cwd/cargo home"
-printf 'an older build\n' >"$work/cwd/target-rel/wasm32-unknown-unknown/release/rwkv_engine.wasm"
-(cd "$work/cwd" && CARGO_HOME="cargo home" CARGO_TARGET_DIR=target-rel CARGO_NET_OFFLINE=true \
-  "$root/tools/build-rwkv-artifact" "$work/relative") \
-  >"$work/relative.log" 2>&1 || fail "relative Cargo directories: $(tail -5 "$work/relative.log")"
-cmp -s "$work/reference/engine.wasm" "$work/relative/engine.wasm" ||
-  fail "relative CARGO_TARGET_DIR packaged a wasm other than the one it compiled"
-pass "relative CARGO_TARGET_DIR packages the wasm it compiled, not an older one"
-cmp -s "$work/reference/THIRD-PARTY-LICENSES" "$work/relative/THIRD-PARTY-LICENSES" ||
-  fail "relative CARGO_HOME packaged different dependency licenses"
-pass "relative CARGO_HOME uses the registry the build read"
+(
+  if CARGO_PROFILE_RELEASE_OPT_LEVEL=s "$root/tools/build-rwkv-artifact" "$work/env-profile" \
+    >"$work/env-profile.log" 2>&1; then
+    fail "CARGO_PROFILE_RELEASE_OPT_LEVEL=s built and pinned"
+  fi
+  [ ! -e "$work/env-profile/manifest.json" ] || fail "a refused build left a manifest"
+  pass "CARGO_PROFILE_RELEASE_OPT_LEVEL is refused, no manifest"
+) &
+pids+=("$!")
+
+(
+  CARGO_ENCODED_RUSTFLAGS= RUSTFLAGS=-Copt-level=1 CARGO_TARGET_DIR="$work/target flags" \
+    "$root/tools/build-rwkv-artifact" "$work/ambient-flags" >"$work/ambient-flags.log" 2>&1 ||
+    fail "build with ambient rustflags: $(tail -5 "$work/ambient-flags.log")"
+  cmp -s "$work/reference/engine.wasm" "$work/ambient-flags/engine.wasm" ||
+    fail "ambient RUSTFLAGS or an empty CARGO_ENCODED_RUSTFLAGS changed engine.wasm"
+  no_host_paths "$work/ambient-flags/engine.wasm"
+  pass "an empty CARGO_ENCODED_RUSTFLAGS and other RUSTFLAGS change nothing"
+) &
+pids+=("$!")
+
+(
+  mkdir -p "$work/cwd/target-rel/wasm32-unknown-unknown/release"
+  ln -s "$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd)" "$work/cwd/cargo home"
+  printf 'an older build\n' >"$work/cwd/target-rel/wasm32-unknown-unknown/release/rwkv_engine.wasm"
+  (cd "$work/cwd" && CARGO_HOME="cargo home" CARGO_TARGET_DIR=target-rel CARGO_NET_OFFLINE=true \
+    "$root/tools/build-rwkv-artifact" "$work/relative") \
+    >"$work/relative.log" 2>&1 || fail "relative Cargo directories: $(tail -5 "$work/relative.log")"
+  cmp -s "$work/reference/engine.wasm" "$work/relative/engine.wasm" ||
+    fail "relative CARGO_TARGET_DIR packaged a wasm other than the one it compiled"
+  pass "relative CARGO_TARGET_DIR packages the wasm it compiled, not an older one"
+  cmp -s "$work/reference/THIRD-PARTY-LICENSES" "$work/relative/THIRD-PARTY-LICENSES" ||
+    fail "relative CARGO_HOME packaged different dependency licenses"
+  pass "relative CARGO_HOME uses the registry the build read"
+) &
+pids+=("$!")
+
+status=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || status=1
+done
+exit "$status"

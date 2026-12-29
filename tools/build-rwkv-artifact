@@ -100,7 +100,13 @@ stage=$(mktemp -d "$out/.build.XXXXXX")
 cp -f "$work/rwkv-engine-source.tar" "$stage/"
 rm -f "$out/manifest.json"
 
-curl -fsSL "$UPSTREAM/$UPSTREAM_COMMIT/$WEIGHTS_PATH" -o "$stage/weights.bin"
+if [ -f "$out/weights.bin" ] && [ ! -L "$out/weights.bin" ] &&
+   cached=$(sha256 "$out/weights.bin") && [ "$cached" = "$WEIGHTS_SHA256" ]; then
+  cp -f "$out/weights.bin" "$stage/weights.bin"
+else
+  curl -fsSL "$UPSTREAM/$UPSTREAM_COMMIT/$WEIGHTS_PATH" -o "$stage/weights.bin"
+fi
+# Verify the staged bytes even if the cached file changed during the copy.
 got=$(sha256 "$stage/weights.bin")
 if [ "$got" != "$WEIGHTS_SHA256" ]; then
   echo "weights hash mismatch: got $got, want $WEIGHTS_SHA256" >&2
