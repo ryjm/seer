@@ -97,9 +97,89 @@ test("the build refuses weights other than the pinned file before it builds anyt
   assert.deepEqual(left, [], "no manifest, weights or engine in the output");
 });
 
-// Reuse only Cargo's intermediates. The build removes the final wasm before
-// Cargo takes its lock and copies it after Cargo releases it, so a target
-// must belong to one test for the whole run. Never wait on or steal a lease.
+// Exercise publication without a toolchain or download. The stand-in
+// compiler emits its input verbatim, then changes the original checkout.
+test("publication locks both directories and packages exactly the compiled source", (t) => {
+  const work = mkdtempSync(join(tmpdir(), "rwkv publication "));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const bin = join(work, "tools");
+  const engine = join(work, "rwkv-engine");
+  const out = join(engine, "dist");
+  const source = join(engine, "src/lib.rs");
+  mkdirSync(bin);
+  mkdirSync(join(engine, "src"), { recursive: true });
+  mkdirSync(out);
+  for (const name of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE", "NOTICE", "WEIGHTS-NOTICE.md"]) {
+    writeFileSync(join(engine, name), read("rwkv-engine/" + name));
+  }
+  const original = "source at compile time";
+  writeFileSync(source, original);
+  writeFileSync(join(engine, "engine.wasm.sha256"), sha256(original));
+  const build = join(bin, "build-rwkv-artifact");
+  writeFileSync(build, text("tools/build-rwkv-artifact").replace(pinned("WEIGHTS_SHA256"), sha256("weights")),
+    { mode: 0o755 });
+  stub(bin, "rustc", "exit 0");
+  stub(bin, "curl", 'printf weights >"$4"');
+  mkdirSync(join(work, "registry/src/index/example-1"), { recursive: true });
+  stub(bin, "cargo", "set -eu",
+    'case "$1" in',
+    "  --version) exit 0 ;;",
+    '  tree) echo "example v1|MIT" ;;',
+    '  build)',
+    '    flock -n -s "$OUT" true && exit 41',
+    '    flock -n -s "$CARGO_TARGET_DIR" true && exit 42',
+    '    release="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"',
+    '    mkdir -p "$release"',
+    '    cp -f src/lib.rs "$release/rwkv_engine.wasm"',
+    '    echo changed >"$SOURCE" ;;',
+    '  run) [[ ! -e "$OUT/native-r.json" ]] || exit 43; echo native ;;',
+    '  test) echo "test result: ok" ;;',
+    '  *) exit 44 ;;',
+    'esac');
+  const env = { PATH: bin + ":" + process.env.PATH, CARGO_HOME: work, HOME: work, OUT: out, SOURCE: source };
+  const result = spawnSync(build, [out], { env, encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  const bytes = name => readFileSync(join(out, name));
+  assert.equal(bytes("engine.wasm").toString(), original);
+  assert.equal(readFileSync(source, "utf8"), "changed\n");
+  const archive = spawnSync("tar", ["-xOf", join(out, "rwkv-engine-source.tar"), "rwkv-engine/src/lib.rs"],
+    { encoding: "utf8" });
+  assert.equal(archive.stdout, original);
+  const manifest = JSON.parse(bytes("manifest.json"));
+  for (const name of ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES", "rwkv-engine-source.tar", "WEIGHTS-NOTICE.md"]) {
+    assert.equal(manifest.files[name], sha256(bytes(name)), name);
+  }
+  assert.equal(manifest.engine.sha256, sha256(bytes("engine.wasm")));
+  assert.equal(manifest.weights.sha256, sha256(bytes("weights.bin")));
+  // A failed rebuild cannot overwrite the previously published binaries.
+  const failed = spawnSync(build, [out], { env, encoding: "utf8", timeout: 10000 });
+  assert.match(failed.stderr, /pinned in/);
+  assert.equal(bytes("engine.wasm").toString(), original);
+  assert.ok(!existsSync(join(out, "manifest.json")));
+  assert.ok(!readdirSync(out).some(name => name.startsWith(".build.")));
+  // The verification process and its build share one writer lock.
+  writeFileSync(source, original);
+  const verify = join(bin, "verify-rwkv");
+  cpSync(new URL("tools/verify-rwkv", root), verify);
+  stub(bin, "node",
+    'flock -n -s "$OUT" true && exit 45',
+    '[[ $(cat "$OUT/native-r.json") == native ]] || exit 46',
+    'echo "ℹ skipped 0"', 'echo "ℹ todo 0"');
+  stub(bin, "check-rwkv-build", "exit 0");
+  mkdirSync(join(engine, "parity"));
+  stub(join(engine, "parity"), "run.sh",
+    '[[ $PARITY_DIR == "$HOME"/parity/* && -d "$PARITY_DIR" ]] || exit 47',
+    'flock -n -s "$OUT" true && exit 48',
+    'echo "$PARITY_DIR" >"$HOME/used"');
+  const parent = join(work, "parity");
+  const verified = spawnSync(verify, ["--release"], {
+    env: { ...env, PARITY_DIR: parent }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(verified.status, 0, verified.error?.message ?? verified.stderr);
+  assert.ok(!existsSync(readFileSync(join(work, "used"), "utf8").trim()));
+});
+
+// Use a private fallback when another test is already using this cache.
 function publicationTarget(t, work) {
   const fresh = join(work, "target");
   const parent = fileURLToPath(new URL("rwkv-engine/target", root));

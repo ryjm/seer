@@ -51,12 +51,31 @@ sha256() {
 # Local backup exclusions must not remove files from Corresponding Source.
 unset TAR_OPTIONS
 tar --version 2>/dev/null | grep -q 'GNU tar' || { echo "needs GNU tar" >&2; exit 1; }
-for tool in curl cp mv rm find sort chmod wc; do
+for tool in curl cp mv rm find sort flock mktemp wc; do
   command -v "$tool" >/dev/null || { echo "needs $tool" >&2; exit 1; }
 done
 for file in Cargo.toml Cargo.lock rust-toolchain.toml LICENSE NOTICE; do
   [ -r "$engine/$file" ] || { echo "cannot read rwkv-engine/$file" >&2; exit 1; }
 done
+# Compile the archive itself. Edits to the checkout after this point
+# cannot change the source, licenses or pins used by the build.
+work=
+stage=
+trap 'rm -rf -- "$work" "$stage"' EXIT
+work=$(mktemp -d "$root/.rwkv-build.XXXXXX")
+(
+  cd "$root"
+  {
+    printf '%s\0' tools/build-rwkv-artifact rwkv-engine/Cargo.toml rwkv-engine/Cargo.lock \
+      rwkv-engine/rust-toolchain.toml rwkv-engine/LICENSE rwkv-engine/NOTICE \
+      rwkv-engine/WEIGHTS-NOTICE.md rwkv-engine/engine.wasm.sha256
+    find rwkv-engine/src -type f -print0
+  } | sort -z | tar --create --file - --no-recursion --null --files-from - --sort=name --format=ustar \
+    --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX
+) >"$work/rwkv-engine-source.tar"
+
+tar -xf "$work/rwkv-engine-source.tar" -C "$work"
+engine=$work/rwkv-engine
 (
   cd "$engine"
   rustc --version
@@ -71,26 +90,31 @@ if [ "$got" != "$WEIGHTS_NOTICE_SHA256" ]; then
   exit 1
 fi
 
-# Only an admitted build withdraws the previous completion marker.
+# Verification holds this same directory lock through its final checks.
+# Reuse its open descriptor when present, including through path aliases.
 mkdir -p "$out"
-# A killed build cannot run its EXIT trap.
+if [[ ! $out -ef /dev/fd/8 ]]; then exec 8<"$out"; fi
+flock -x 8
 find -H "$out" -maxdepth 1 -type f -name '.manifest.*' -delete
-# Arm cleanup before mktemp can return a path with a failing status.
-manifest=
-trap 'rm -f -- "$manifest"' EXIT
-manifest=$(mktemp "$out/.manifest.XXXXXX")
+stage=$(mktemp -d "$out/.build.XXXXXX")
+cp -f "$work/rwkv-engine-source.tar" "$stage/"
 rm -f "$out/manifest.json"
 
-curl -fsSL "$UPSTREAM/$UPSTREAM_COMMIT/$WEIGHTS_PATH" -o "$out/weights.bin.part"
-got=$(sha256 "$out/weights.bin.part")
+curl -fsSL "$UPSTREAM/$UPSTREAM_COMMIT/$WEIGHTS_PATH" -o "$stage/weights.bin"
+got=$(sha256 "$stage/weights.bin")
 if [ "$got" != "$WEIGHTS_SHA256" ]; then
   echo "weights hash mismatch: got $got, want $WEIGHTS_SHA256" >&2
-  rm -f "$out/weights.bin.part"
   exit 1
 fi
-mv -f "$out/weights.bin.part" "$out/weights.bin"
-cp -f "$engine/WEIGHTS-NOTICE.md" "$out/WEIGHTS-NOTICE.md"
+cp -f "$engine/WEIGHTS-NOTICE.md" "$stage/WEIGHTS-NOTICE.md"
 
+# Different output directories can share a Cargo target. Protect the
+# interval from removing stale output until the private copy is complete.
+mkdir -p "$target"
+if [[ ! $target -ef $out ]]; then
+  exec 9<"$target"
+  flock -x 9
+fi
 # Without an older wasm in place, a build that wrote elsewhere fails the copy.
 rm -f "$wasm"
 # Paths in panic locations would otherwise embed this machine's directories.
@@ -106,8 +130,9 @@ flags=(--remap-path-prefix="$cargo_home=/cargo" --remap-path-prefix="$engine=/rw
     CARGO_TARGET_DIR=$target \
     cargo build --quiet --locked --release --target wasm32-unknown-unknown
 )
-cp -f "$wasm" "$out/engine.wasm"
-got=$(sha256 "$out/engine.wasm")
+cp -f "$wasm" "$stage/engine.wasm"
+exec 9<&-
+got=$(sha256 "$stage/engine.wasm")
 if [ "$got" != "$want" ]; then
   echo "engine.wasm SHA-256 $got is not $want, pinned in rwkv-engine/engine.wasm.sha256." >&2
   echo "If the engine source changed, rebuild in a clean environment and pin the new digest." >&2
@@ -118,8 +143,8 @@ fi
 # notices (NOTICE dates the changes from upstream), the licenses of the
 # crates compiled into it, and its Corresponding Source, which includes this
 # script.
-cp -f "$engine/LICENSE" "$out/LICENSE"
-cp -f "$engine/NOTICE" "$out/NOTICE"
+cp -f "$engine/LICENSE" "$stage/LICENSE"
+cp -f "$engine/NOTICE" "$stage/NOTICE"
 (cd "$engine" && cargo tree --quiet --locked --offline --target wasm32-unknown-unknown \
   -e normal,no-proc-macro --prefix none --no-dedupe -f '{p}|{l}') | sort -u |
   while IFS='|' read -r package license; do
@@ -132,32 +157,27 @@ cp -f "$engine/NOTICE" "$out/NOTICE"
     for file in "$1"/LICENSE* "$1"/COPYING* "$1"/UNLICENSE* "$1"/NOTICE*; do
       if [ -f "$file" ]; then printf -- '--- %s\n' "${file##*/}"; cat "$file"; echo; fi
     done
-  done >"$out/THIRD-PARTY-LICENSES"
-(
-  cd "$root"
-  {
-    printf '%s\n' tools/build-rwkv-artifact rwkv-engine/Cargo.toml rwkv-engine/Cargo.lock \
-      rwkv-engine/rust-toolchain.toml rwkv-engine/LICENSE rwkv-engine/NOTICE \
-      rwkv-engine/WEIGHTS-NOTICE.md rwkv-engine/engine.wasm.sha256
-    find rwkv-engine/src -type f
-  } | sort | tar --create --file - --no-recursion --files-from - --sort=name --format=ustar \
-    --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX
-) >"$out/rwkv-engine-source.tar"
+  done >"$stage/THIRD-PARTY-LICENSES"
+companions=(LICENSE NOTICE THIRD-PARTY-LICENSES rwkv-engine-source.tar WEIGHTS-NOTICE.md)
+{
+  printf '{\n  "engine": { "url": "engine.wasm", "sha256": "%s" },\n' "$want"
+  printf '  "weights": { "url": "weights.bin", "sha256": "%s" },\n  "files": {' "$WEIGHTS_SHA256"
+  separator=
+  for name in "${companions[@]}"; do
+    digest=$(sha256 "$stage/$name")
+    printf '%s\n    "%s": "%s"' "$separator" "$name" "$digest"
+    separator=,
+  done
+  printf '\n  }\n}\n'
+} >"$stage/manifest.json"
+manifest_hash=$(sha256 "$stage/manifest.json")
 
-# Output paths can alias. A later copy must not become a new pin.
-packaged_engine=$(sha256 "$out/engine.wasm")
-packaged_weights=$(sha256 "$out/weights.bin")
-if [ "$packaged_engine" != "$want" ] || [ "$packaged_weights" != "$WEIGHTS_SHA256" ]; then
-  echo "engine.wasm or weights.bin changed after verification" >&2
-  exit 1
-fi
-printf '{\n  "engine": { "url": "engine.wasm", "sha256": "%s" },\n  "weights": { "url": "weights.bin", "sha256": "%s" }\n}\n' \
-  "$want" "$WEIGHTS_SHA256" >"$manifest"
-manifest_hash=$(sha256 "$manifest")
-# Match ordinary file creation under the caller's umask.
-chmod +rw "$manifest"
-mv -f "$manifest" "$out/manifest.json"
-trap - EXIT
+# Rename within one filesystem, with the completion marker last. Never
+# write through an old output link or leave a previous native result.
+rm -f "$out/native-r.json"
+for name in "${companions[@]}" engine.wasm weights.bin manifest.json; do
+  mv -fT -- "$stage/$name" "$out/$name"
+done
 
 wc -c "$out"/{engine.wasm,weights.bin,manifest.json,LICENSE,NOTICE,THIRD-PARTY-LICENSES,rwkv-engine-source.tar,WEIGHTS-NOTICE.md}
 echo "manifest sha256: $manifest_hash"

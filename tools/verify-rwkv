@@ -21,11 +21,19 @@ unset RWKV_ARTIFACT_OPTIONAL RWKV_REFERENCE RWKV_GOLDEN
 case ${CARGO_HOME:-} in ''|/*) ;; *) export CARGO_HOME=$PWD/$CARGO_HOME ;; esac
 case ${CARGO_TARGET_DIR:-} in ''|/*) ;; *) export CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
 
+mkdir -p "$dist"
+exec 8<"$dist"
+flock -x 8
+native=
+parity=
+trap 'rm -f -- "$native"; rm -rf -- "$parity"' EXIT
 "$root/tools/build-rwkv-artifact" "$dist"
+native=$(mktemp "$dist/.native.XXXXXX")
 (
   cd "$root/rwkv-engine"
   cargo run --quiet --locked --release --example predict -- \
-    "$dist/weights.bin" tests/fixtures/revlog.json >"$dist/native-r.json"
+    "$dist/weights.bin" tests/fixtures/revlog.json >"$native"
+  mv -fT -- "$native" "$dist/native-r.json"
   # Cargo succeeds with ignored tests. Check every test binary's summary.
   rust=$(RWKV_WEIGHTS=$dist/weights.bin cargo test --quiet --locked --release -- --nocapture --color never) || {
     echo "$rust"
@@ -54,5 +62,8 @@ done
 # Keep the repeat builds and the upstream checkout out of the normal gate.
 if [[ ${1:-} == --release ]]; then
   "$root/tools/check-rwkv-build"
-  RWKV_WEIGHTS="$dist/weights.bin" "$root/rwkv-engine/parity/run.sh"
+  parent=${PARITY_DIR:-${TMPDIR:-/tmp}}
+  mkdir -p "$parent"
+  parity=$(mktemp -d "$parent/rwkv-parity.XXXXXX")
+  PARITY_DIR="$parity" RWKV_WEIGHTS="$dist/weights.bin" "$root/rwkv-engine/parity/run.sh"
 fi

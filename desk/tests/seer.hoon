@@ -737,6 +737,59 @@
     (expect-eq !>(307) !>((status page)))
   ==
 ::
+++  test-rwkv-cleanup
+  ^-  tang
+  =/  url  '/apps/seer/rwkv/unreferenced'
+  =/  add-blob
+    |=  [core=agent:gall type=@t data=octs]
+    ^-  agent:gall
+    +:(put-blob core owner (blob-url data) type data)
+  =/  source  (as-octs:mimes:html 'source')
+  =/  weights  (as-octs:mimes:html 'weights')
+  =/  abandoned  (as-octs:mimes:html 'abandoned')
+  =/  manifest
+    |=  [engine=octs legacy=?]
+    ^-  octs
+    =/  entry  |=(data=octs (pairs:enjs:format ~[['sha256' s+(sha-hex data)]]))
+    =/  binaries  ~[['engine' (entry engine)] ['weights' (entry weights)]]
+    =/  names=(list @t)
+      ~['LICENSE' 'NOTICE' 'THIRD-PARTY-LICENSES' 'rwkv-engine-source.tar' 'WEIGHTS-NOTICE.md']
+    =/  files  (pairs:enjs:format (turn names |=(name=@t [name s+(sha-hex source)])))
+    %-  as-octs:mimes:html
+    %-  en:json:html
+    (pairs:enjs:format ?:(legacy binaries [['files' files] binaries]))
+  =/  current  (manifest engine-octs %.n)
+  =/  rollback  (manifest wasm-head %.n)
+  =/  cfg  rwkv-default
+  =.  cfg  cfg(artifact-hash `(rev 3 32 (shay current)), artifact-url `(blob-url current))
+  =/  core  (do ag [%set-rwkv-config cfg])
+  =/  missing  (add-blob core 'application/x-tar' abandoned)
+  ::  The pin protects the configured manifest even with a different MIME type.
+  =.  core  (add-blob core 'application/octet-stream' current)
+  =.  core  (add-blob core 'application/json' rollback)
+  =.  core  (add-blob core 'application/wasm' engine-octs)
+  =.  core  (add-blob core 'application/wasm' wasm-head)
+  =.  core  (add-blob core 'application/octet-stream' weights)
+  =.  core  (add-blob core 'application/x-tar' source)
+  =/  protected  rwkv-blobs:(saved core)
+  =.  core  (add-blob core 'application/x-tar' abandoned)
+  =/  legacy  (add-blob core 'application/json' (manifest engine-octs %.y))
+  =/  broken  (add-blob core 'application/json' (as-octs:mimes:html '{}'))
+  =.  core  (add-blob core 'application/wasm' (as-octs:mimes:html 'partial'))
+  =/  clean
+    |=  [c=agent:gall who=[ship ?]]
+    =^  res  c  (send c who %'DELETE' url ~ ~)
+    [(status res) rwkv-blobs:(saved c)]
+  ;:  weld
+    (expect-eq !>(6) !>(~(wyt by protected)))
+    (expect-eq !>([403 rwkv-blobs:(saved core)]) !>((clean core guest)))
+    (expect-eq !>([403 rwkv-blobs:(saved core)]) !>((clean core forged)))
+    (expect-eq !>([204 protected]) !>((clean core owner)))
+    (expect-eq !>([204 rwkv-blobs:(saved legacy)]) !>((clean legacy owner)))
+    (expect-eq !>([409 rwkv-blobs:(saved missing)]) !>((clean missing owner)))
+    (expect-eq !>([409 rwkv-blobs:(saved broken)]) !>((clean broken owner)))
+  ==
+::
 ::  +agent-via: .core reloaded under .bowl
 ::
 ++  agent-via
@@ -2694,6 +2747,48 @@
     (expect-eq !>(replaced) !>(models:(peek-ai signed-out)))
   ==
 ::
+++  test-catalog-failure-receipts
+  ^-  tang
+  =/  core  (connect ag %codex)
+  =^  cards  core  (run core [%refresh-catalog %codex])
+  =/  wire  (need (wire-headed cards %seer-catalog))
+  =/  before  (saved core)
+  =/  active  (~(got by catalog-active.before) %codex)
+  =/  timer  /seer-catalog-deadline/codex/(scot %ud serial.active)
+  =/  check
+    |=  [at=@da route=path reply=sign-arvo reason=@tas cancel=?]
+    ^-  tang
+    =.  core  (when core at)
+    =^  moves  core  (on-arvo:core route reply)
+    =/  after  (saved core)
+    =/  failures
+      %+  skim  ~(val by receipts.operating.after)
+      |=  r=operation-receipt
+      ?&(=(%refresh-catalog action.r) =(%system authority.r))
+    ?>  ?=([* ~] failures)
+    =/  receipt  i.failures
+    =.  core  +:(on-arvo:core wire (finished 200 ~ (catalog-body 'late' 'Late')))
+    =.  core  +:(on-arvo:core timer wake)
+    ;:  weld
+      (expect-eq !>([%blocked reason %none `serial.active at]) !>([status reason effect attempt at]:receipt))
+      (expect-eq !>(%.y) !>(?=(^ (find "catalog-codex-" (trip id.receipt)))))
+      (expect-eq !>(+(receipt-count.operating.before)) !>(receipt-count.operating.after))
+      (expect-eq !>(cancel) !>((cancel-on moves wire)))
+      (expect-eq !>(~) !>(catalog-active.after))
+      (expect-eq !>(models.before) !>(models.after))
+      (expect-eq !>(after) !>((saved core)))
+    ==
+  =/  large=sign-arvo  [%iris %http-response %finished [200 ~] `['text/plain' 1.048.577 'x']]
+  ;:  weld
+    (check fixed-now wire (finished 503 ~ 'private error') %catalog-http-error %.n)
+    (check fixed-now wire cancelled %catalog-cancelled %.n)
+    (check fixed-now wire (progress 1.048.577) %catalog-too-large %.y)
+    (check fixed-now wire large %catalog-too-large %.n)
+    (check fixed-now wire (finished 200 ~ '{"data":[]}') %invalid-model-catalog %.n)
+    (check deadline.active wire (finished 200 ~ (catalog-body 'late' 'Late')) %catalog-timeout %.n)
+    (check deadline.active timer wake %catalog-timeout %.y)
+  ==
+::
 ++  test-manifest-reply-deadline
   ^-  tang
   =/  pending  (do ag [%fetch-remote-manifest ~nec])
@@ -4380,6 +4475,8 @@
   =/  core  (connect navigation %codex)
   =.  core  (do core [%add-context-source %note [%stack ~zod %s1 ~] %note 'Note' '' 'Evidence'])
   =.  core  (do core [%set-context-egress %note (silt ~[%codex])])
+  =.  core  (do core [%add-context-source %extra [%stack ~zod %s1 ~] %note 'Extra' '' 'More evidence'])
+  =.  core  (do core [%set-context-egress %extra (silt ~[%codex])])
   =.  core  (do core [%begin-capture %cap 'Capture' 'Goal' 'Source' 'Owner'])
   =/  post
     |=  [c=agent:gall route=@t fields=@t]
@@ -4393,7 +4490,7 @@
       ==
     (exchange c owner %'POST' url ~ `(as-octs:mimes:html body))
   =/  ask  (cat 3 'return=review&owner=~zod&stack=s1&item=c1&question=Explain&mode=ask&context-note=1' (version-query core %card ~zod %s1 %c1))
-  =/  active  (post core 'ask-card' (cat 3 ask '&context-id=1&context-other=0'))
+  =/  active  (post core 'ask-card' (cat 3 ask '&context-id=1&context-other=0&context-extra=1'))
   =/  removed  (do core [%remove-context-source %note])
   =/  stale  (post removed 'ask-card' ask)
   =/  missing  (post core 'ask-card' (cat 3 ask '&context-gone=1'))
@@ -6325,16 +6422,23 @@
   ^-  tang
   =/  core  ag
   =/  epoch  (peek-epoch core)
-  =/  ids  (crip "idempotency-epoch={(trip epoch)}&operation-id=first&operation-id=last")
-  =/  fields  (cat 3 ids '&name=deck&title=Original&name=deck&title=Replacement')
-  =/  sent  (exchange core owner %'POST' '/apps/seer/actions/new-stack' ~ `(as-octs:mimes:html fields))
-  =/  url  (cat 3 '/apps/seer/operation-result?' ids)
-  =/  res  -:(send core.sent owner %'GET' url ~ ~)
-  =/  receipt  (need (de:json:html q:(need data.res)))
+  =/  fields  (crip "idempotency-epoch={(trip epoch)}&operation-id=first&name=deck&title=Original")
+  =/  reject
+    |=  extra=@t
+    ^-  tang
+    =/  body  (as-octs:mimes:html (cat 3 fields extra))
+    =/  sent  (exchange core owner %'POST' '/apps/seer/actions/new-stack' ~ `body)
+    ;:  weld
+      (expect-eq !>(400) !>((status res.sent)))
+      (expect-eq !>(stacks:(saved core)) !>(stacks:(saved core.sent)))
+      (expect-eq !>(receipts.operating:(saved core)) !>(receipts.operating:(saved core.sent)))
+    ==
   ;:  weld
-    (expect-eq !>(`'Original') !>((bind (peek-stack core.sent %deck) stack-title)))
-    (expect-eq !>('first') !>((json-text receipt 'operation_id')))
-    (expect-eq !>('ok') !>((json-text receipt 'status')))
+    (reject '&operation-id=last')
+    (reject ';operation%2Did=first')
+    (reject (cat 3 '&idempotency-epoch=' epoch))
+    (reject '&na%6de=other')
+    (reject '&title=Replacement')
   ==
 ::
 ++  test-form-field-octets
@@ -6612,6 +6716,7 @@
   =/  malformed  (post-form revoked 'set-context-egress' (cat 3 fields 'bad'))
   =/  stale  (post-form revoked 'set-context-egress' (cat 3 fields seen))
   =/  replay  (post-form core.stale 'set-context-egress' (cat 3 fields current))
+  =/  both  (post-form revoked 'set-context-egress' (cat 3 fields current))
   =/  fresh  (post-form revoked 'set-context-egress' (cat 3 'return=inbox&context-id=note&claude=1&policy-revision=' current))
   =/  updated  (~(got by contexts:(peek-ai core.fresh)) %note)
   ;:  weld
@@ -6623,6 +6728,7 @@
     (expect-eq !>(%.y) !>(?=(^ (find "different submitted content" (trip q:(need data.res.replay))))))
     (expect-eq !>(%ok) !>(status.receipt.fresh))
     (expect-eq !>((silt ~[%claude])) !>(egress.updated))
+    (expect-eq !>((silt `(list ai-provider)`~[%codex %claude])) !>(egress:(~(got by contexts:(peek-ai core.both)) %note)))
     (expect-eq !>(+(policy-revision.source)) !>(policy-revision.updated))
   ==
 ::

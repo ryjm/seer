@@ -45,9 +45,8 @@ fi
 # file and the content-type the ship stores it under (rwkv-blob-type in
 # desk/sur/seer.hoon), in upload order: the licenses, notices and source
 # first, then the binaries they cover, and the manifest that points at the
-# binaries last. A refusal part way (the store has no delete) therefore
-# never leaves the engine or a manifest stored without the files that must
-# be served beside it.
+# binaries last. A refusal part way leaves any stored engine and manifest
+# with the files that must be served beside them.
 files=(
   "LICENSE|text/plain; charset=utf-8"
   "NOTICE|text/plain; charset=utf-8"
@@ -63,33 +62,34 @@ sha256() {
   if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$1" | cut -d' ' -f1
 }
 
+# Share the publisher's directory lock until every byte is private.
+exec 8<"$dir"
+flock -s 8
 for entry in "${files[@]}"; do
   [ -f "$dir/${entry%%|*}" ] || { echo "missing $dir/${entry%%|*}: run tools/build-rwkv-artifact" >&2; exit 1; }
 done
 
 # One completed build, fixed before anything is sent: every file is copied
 # into a private snapshot and hashed and uploaded from there, so a rebuild
-# of DIR during the upload changes nothing sent or printed. The manifest
-# must name the snapshot's engine and weights, or they are not one build.
+# of DIR during the upload changes nothing sent or printed.
 snap=$(mktemp -d "${TMPDIR:-/tmp}/rwkv-upload.XXXXXX")
 trap 'rm -rf "$snap"' EXIT
 # Finish all checksums before the first PUT. A failed substitution in
 # node's argument list would otherwise be masked by node's exit status.
 hashes=()
+checks=()
 for i in "${!files[@]}"; do
   name=${files[i]%%|*}
-  cp "$dir/$name" "$snap/$name"
+  cp -f "$dir/$name" "$snap/$name"
   [ -s "$snap/$name" ] || { echo "empty $dir/$name: rebuild the artifact" >&2; exit 1; }
   hashes[i]=$(sha256 "$snap/$name")
-  case $name in
-    engine.wasm) engine=${hashes[i]} ;;
-    weights.bin) weights=${hashes[i]} ;;
-  esac
+  if [[ $name != manifest.json ]]; then checks+=("$name" "${hashes[i]}"); fi
 done
+exec 8<&-
 # Read the same named fields as the loader. A digest elsewhere in the
 # document does not identify the file the loader will fetch.
-SEER_COOKIE= node - "$snap" "$dir" "$engine" "$weights" <<'NODE'
-const [snap, dir, engine, weights] = process.argv.slice(2);
+SEER_COOKIE= node - "$snap" "$dir" "${checks[@]}" <<'NODE'
+const [snap, dir, ...checks] = process.argv.slice(2);
 let manifest;
 try {
   manifest = JSON.parse(require("node:fs").readFileSync(`${snap}/manifest.json`, "utf8"));
@@ -97,10 +97,13 @@ try {
   console.error(`${dir}/manifest.json is not valid JSON`);
   process.exit(1);
 }
-for (const [field, file, hash] of [["engine", "engine.wasm", engine], ["weights", "weights.bin", weights]]) {
-  const digest = manifest?.[field]?.sha256;
-  if (typeof digest !== "string" || digest.toLowerCase() !== hash) {
-    console.error(`${dir}/manifest.json does not name this ${file}: upload one completed build`);
+for (let i = 0; i < checks.length; i += 2) {
+  const name = checks[i];
+  const digest = name === "engine.wasm" ? manifest?.engine?.sha256
+    : name === "weights.bin" ? manifest?.weights?.sha256
+    : manifest?.files?.[name];
+  if (typeof digest !== "string" || digest.toLowerCase() !== checks[i + 1]) {
+    console.error(`${dir}/manifest.json does not name this ${name}: rebuild the artifact`);
     process.exit(1);
   }
 }
