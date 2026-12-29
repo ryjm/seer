@@ -139,18 +139,8 @@
     ?>  (lte total 524.288)
     $(entries t.entries)
   ?~  checked  `'invalid-or-oversized-arguments'
-  =/  identity=(unit ~)
-    %-  mole
-    |.
-    ?.  =(%read class)
-      =/  epoch  (need (string-arg args 'idempotency_epoch'))
-      ?>  (lte (met 3 epoch) 128)
-      ?>  =(epoch (scot %da (slav %da epoch)))
-      =/  op  (need (string-arg args 'operation_id'))
-      ?>  &((gth (met 3 op) 0) (bounded-text:ev op 128))
-      ~
-    ~
-  ?~  identity  `'invalid-command-identity'
+  ?:  =(%read class)  ~
+  ?~  (mutation-envelope args)  `'invalid-command-identity'
   ~
 ::
 ++  mutation-replay
@@ -212,6 +202,12 @@
     [%error 'unrecognized-source-receipt-status' `receipt]
   [%result %structured receipt]
 ::
+++  default-read-owner
+  |=  [our=@p args=(map name:parameter:tool:mcp argument:tool:mcp)]
+  ?.  ?&(=(`'stack' (string-arg args 'scope_type')) !(~(has by args) 'owner'))
+    args
+  (~(put by args) 'owner' [%string (scot %p our)])
+::
 ++  read-tool
   |=  [tool-name=@t kind=agent-read-kind description=@t]
   ^-  tool:mcp
@@ -239,8 +235,7 @@
       =/  m  (strand:spider ,vase)
       ^-  form:m
       ;<  bowl=bowl:spider  bind:m  get-bowl:io
-      =?  args  ?&(=(`'stack' (string-arg args 'scope_type')) ?=(~ (string-arg args 'owner')))
-        (~(put by args) 'owner' [%string (scot %p our.bowl)])
+      =.  args  (default-read-owner our.bowl args)
       =/  parsed  (read-query tool-name kind args)
       ?:  ?=(%error -.parsed)
         %-  pure:m
@@ -656,6 +651,27 @@
     %'target'  [%string 'library or desk; desk is implementation-brief-only.']
   ==
 ::
+++  mutation-envelope
+  |=  args=(map name:parameter:tool:mcp argument:tool:mcp)
+  ^-  (unit [epoch=@da operation=@t])
+  %-  mole
+  |.
+  =/  raw  (text-arg args 'idempotency_epoch' 128)
+  ?>  (gth (met 3 raw) 0)
+  =/  epoch  (need (slaw %da raw))
+  ?>  =(raw (scot %da epoch))
+  =/  operation  (text-arg args 'operation_id' 128)
+  ?>  (gth (met 3 operation) 0)
+  [epoch operation]
+::
+++  mutation-model
+  |=  args=(map name:parameter:tool:mcp argument:tool:mcp)
+  ^-  $?(%invalid [%ok key=(unit @tas)])
+  ?.  (~(has by args) 'model_id')  [%ok ~]
+  =/  key  (mole |.((slug-arg args 'model_id')))
+  ?~  key  %invalid
+  [%ok key]
+::
 ++  mutation-tool
   |=  [tool-name=@t kind=@tas description=@t mandatory=(list @t) optional=(list @t)]
   ^-  tool:mcp
@@ -669,24 +685,24 @@
       =/  m  (strand:spider ,vase)
       ^-  form:m
       ;<  bowl=bowl:spider  bind:m  get-bowl:io
-      =/  epoch  (slav %da (need (string-arg args 'idempotency_epoch')))
-      =/  operation  (need (string-arg args 'operation_id'))
+      =/  envelope  (mutation-envelope args)
+      ?~  envelope
+        (pure:m !>(^-(response:tool:mcp [%error 'invalid-action-arguments' `(error-json 'invalid-action-arguments' tool-name)])))
+      =/  epoch  epoch.u.envelope
+      =/  operation  operation.u.envelope
+      =/  model  (mutation-model args)
+      ?:  ?=(%invalid model)
+        (pure:m !>(^-(response:tool:mcp [%error 'invalid-model-id' `(error-json 'invalid-model-id' '')])))
+      =/  model-key  key.model
       ;<  receipt=json  bind:m
         (scry:io json %gx /seer/operation-result/(scot %uv (jam [epoch operation ~]))/json)
       =/  check  (mutation-replay kind args receipt)
       ?^  replay.check  (pure:m !>((receipt-response u.replay.check)))
-      =/  model-id  (string-arg args 'model_id')
-      =/  model-key=(unit @tas)
-        ?~  model-id  ~
-        %-  mole
-        |.  (slug-arg args 'model_id')
-      ?:  &(?=(^ model-id) ?=(~ model-key))
-        (pure:m !>(^-(response:tool:mcp [%error 'invalid-model-id' `(error-json 'invalid-model-id' '')])))
       ;<  profile=(unit assistant-model)  bind:m
         ?~  model-key  (pure:(strand:spider ,(unit assistant-model)) *(unit assistant-model))
         (scry:io (unit assistant-model) %gx /seer/assistant-model/[u.model-key]/noun)
-      ?:  &(?=(^ model-id) ?=(~ profile))
-        (pure:m !>(^-(response:tool:mcp [%error 'model-not-found' `(error-json 'model-not-found' u.model-id)])))
+      ?:  &(?=(^ model-key) ?=(~ profile))
+        (pure:m !>(^-(response:tool:mcp [%error 'model-not-found' `(error-json 'model-not-found' u.model-key)])))
       =/  parsed=(unit action)
         %-  mole
         |.
@@ -726,8 +742,8 @@
           (scope-arg our args)
           (need ((soft context-kind) (slug-arg args 'kind')))
           (text-arg args 'label' 240)
-          ?~((string-arg args 'locator') '' (text-arg args 'locator' 2.048))
-          ?~((string-arg args 'content') '' (text-arg args 'content' 131.072))
+          (optional-text-arg args 'locator' 2.048)
+          (optional-text-arg args 'content' 131.072)
       ==
     %rename-context-source  [%rename-context-source (slug-arg args 'context_id') (text-arg args 'label' 240)]
     %remove-context-source  [%remove-context-source (slug-arg args 'context_id')]
@@ -870,13 +886,11 @@
       =/  proposal  (slug-arg args 'proposal_id')
       /seer/preview-proposal/[capture]/[proposal]/(scot %ud max-bytes)/json
     %receipt
-      =/  raw-epoch  (text-arg args 'idempotency_epoch' 128)
-      =/  epoch  (slav %da raw-epoch)
-      ?>  =(raw-epoch (scot %da epoch))
-      =/  operation  (text-arg args 'operation_id' 128)
-      ?>  (gth (met 3 operation) 0)
+      =/  envelope  (need (mutation-envelope args))
+      =/  epoch  epoch.envelope
+      =/  operation  operation.envelope
       =/  expected=(unit @ux)
-        ?~((string-arg args 'payload_digest') ~ `(hex-arg args 'payload_digest'))
+        ?:((~(has by args) 'payload_digest') `(hex-arg args 'payload_digest') ~)
       /seer/operation-result/(scot %uv (jam [epoch operation expected]))/json
     %learning
       =/  scope  (scope-arg our args)
@@ -885,12 +899,12 @@
       =/  limit  (decimal-arg args 'limit' 20 32)
       ?>  (gth limit 0)
       =/  content=[@t @t @t]
-        :*  (fall (string-arg args 'title') '')
-            (fall (string-arg args 'front') '')
-            (fall (string-arg args 'back') '')
+        :*  (optional-text-arg args 'title' 4.096)
+            (optional-text-arg args 'front' 65.536)
+            (optional-text-arg args 'back' 65.536)
         ==
       =/  snapshot=(unit @ux)
-        ?~((string-arg args 'snapshot_ref') ~ `(hex-arg args 'snapshot_ref'))
+        ?:((~(has by args) 'snapshot_ref') `(hex-arg args 'snapshot_ref') ~)
       /seer/learning/(scot %uv (jam [scope objective provider limit max-bytes content snapshot]))/json
   ==
 ::
@@ -950,6 +964,12 @@
   =/  value  (need (string-arg args key))
   ?>  (bounded-text:ev value limit)
   value
+::
+++  optional-text-arg
+  |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) key=@t limit=@ud]
+  ^-  @t
+  ?.  (~(has by args) key)  ''
+  (text-arg args key limit)
 ::
 ++  slug-arg
   |=  [args=(map name:parameter:tool:mcp argument:tool:mcp) key=@t]
@@ -1112,12 +1132,16 @@
     %'capture'  [%capture id]
     %'change'   [%change id]
     %'stack'
-      =/  raw-owner  (fall (string-arg args 'owner') (scot %p our))
-      ?>  (lte (met 3 raw-owner) 64)
-      =/  owner  (slav %p raw-owner)
-      ?>  =(raw-owner (scot %p owner))
-      =/  card  (string-arg args 'card_id')
-      [%stack owner id ?~(card ~ `(slug-arg args 'card_id'))]
+      =/  owner=@p
+        ?.  (~(has by args) 'owner')  our
+        =/  raw  (text-arg args 'owner' 64)
+        =/  ship  (slav %p raw)
+        ?>  =(raw (scot %p ship))
+        ship
+      =/  card=(unit @tas)
+        ?.  (~(has by args) 'card_id')  ~
+        `(slug-arg args 'card_id')
+      [%stack owner id card]
   ==
 ::
 ++  observed-preconditions-json
