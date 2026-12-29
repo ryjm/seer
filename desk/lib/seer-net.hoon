@@ -49,8 +49,14 @@
   ?:  (~(has in (silt ~['localhost' 'local' 'internal' 'onion' 'home' 'lan' 'localdomain' 'arpa'])) last)
     `%private-host
   ?:  =('localhost' (snag 0 parts))  `%private-host
-  ?:  (levy parts |=(label=@t (levy (trip label) |=(ch=@ &((gte ch '0') (lte ch '9'))))))
-    `%ip-literal
+  ::  Numeric addresses can mix decimal, octal and 0x-prefixed labels.
+  =/  numeric
+    |=  label=@t
+    =/  is-hex  =('0x' (end [3 2] label))
+    %+  levy  (trip ?:(is-hex (rsh [3 2] label) label))
+    |=  ch=@
+    |(&((gte ch '0') (lte ch '9')) &(is-hex (gte ch 'a') (lte ch 'f')))
+  ?:  (levy parts numeric)  `%ip-literal
   ?^  port.u.parsed
     ?.  ?|(=(80 u.port.u.parsed) =(443 u.port.u.parsed))  `%port-not-allowed
     ~
@@ -67,7 +73,9 @@
 ++  parse-target
   |=  url=@t
   ^-  (unit target)
+  ?:  (gth (met 3 url) 4.096)  ~
   =/  text  (trip url)
+  ?:  (lien text |=(ch=@ ?|((lte ch 32) =(ch 127) =(ch '\5c'))))  ~
   =/  secure=(unit ?)
     ?:  =("https://" (scag 8 text))  `%.y
     ?:  =("http://" (scag 7 text))  `%.n
@@ -82,6 +90,7 @@
     ;~(plug (cook crip (star ;~(less col next))) (punt ;~(pfix col dem)))
   ?~  parsed-authority  ~
   =/  host=tape  (trip host.u.parsed-authority)
+  ?:  =('' host.u.parsed-authority)  ~
   =/  port=(unit @ud)  port.u.parsed-authority
   ?.  (levy host |=(ch=@ ?|(&((gte ch 'a') (lte ch 'z')) &((gte ch 'A') (lte ch 'Z')) &((gte ch '0') (lte ch '9')) =(ch '-') =(ch '.'))))
     ~

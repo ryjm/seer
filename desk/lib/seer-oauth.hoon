@@ -143,6 +143,13 @@
     `(en:json:html (pairs:enjs:format ~[['client_id' s+codex-client-id]]))
   ==
 ::
+++  plain-text
+  |=  [text=@t limit=@ud]
+  ^-  ?
+  ?&  (bounded-text:ev text limit)
+      (levy (trip text) |=(ch=@ ?&((gte ch 32) !=(ch 127))))
+  ==
+::
 ++  parse-usercode
   |=  body=@t
   ^-  (unit [device-id=@t user-code=@t interval=@ud])
@@ -155,8 +162,8 @@
   ::  login. Empty fields cannot be polled and oversized ones cannot
   ::  be stored in a challenge.
   ?:  ?|  =('' u.device)  =('' u.code)
-          (gth (met 3 u.device) 1.024)
-          (gth (met 3 u.code) 1.024)
+          !(plain-text u.device 1.024)
+          !(plain-text u.code 1.024)
       ==
     ~
   =/  interval  (fall (get-number:net u.jon 'interval') 5)
@@ -180,10 +187,16 @@
   ^-  poll-outcome
   ?:  =(200 status)
     =/  jon  (fall (decode:net body) ~)
-    =/  code  (get-string:net jon 'authorization_code')
+    =/  invalid  [%failed %invalid-login-challenge]
+    ?.  ?=([%o *] jon)  invalid
+    =/  code  (get:net jon 'authorization_code')
     ?~  code  [%pending ~]
-    ?:  =('' u.code)  [%failed %invalid-login-challenge]
-    [%code u.code (string-or:net jon 'code_verifier' '')]
+    ?~  u.code  [%pending ~]
+    =/  verifier=json  (fall (get:net jon 'code_verifier') s+'')
+    ?.  &(?=([%s *] u.code) ?=([%s *] verifier))  invalid
+    ?:  |(=('' p.u.code) !(plain-text p.u.code 8.192) !(plain-text p.verifier 8.192))
+      invalid
+    [%code p.u.code p.verifier]
   ?:  ?|(=(202 status) =(403 status) =(404 status) =(400 status) =(428 status))
     =/  text  (cass (trip body))
     ?:  ?&  !=(~ (find "device" text))
@@ -301,15 +314,10 @@
   |=  [access=@t refresh=@t account=@t scopes=@t]
   ^-  ?
   ::  +auth-headers copies these fields verbatim into HTTP headers.
-  =/  header-text
-    |=  [text=@t limit=@ud]
-    ?&  (bounded-text:ev text limit)
-        (levy (trip text) |=(ch=@ ?&((gte ch 32) !=(ch 127))))
-    ==
   ?&  !=('' access)
-      (header-text access 16.384)
+      (plain-text access 16.384)
       (bounded-text:ev refresh 16.384)
-      (header-text account 512)
+      (plain-text account 512)
       (bounded-text:ev scopes 1.024)
   ==
 ::
@@ -427,12 +435,15 @@
     ?:  (is-api-key provider u.access)  %api-key
     ?:  ?&((is-setup-token u.access) ?|(?=(~ refresh) =('' u.refresh)))  %setup-token
     %oauth
+  =/  secret  ?:(=(%api-key method) '' (fall refresh ''))
+  =/  identity  (fall account account.from-jwt)
+  ?.  (account-fields-valid u.access secret identity scopes)  ~
   :-  ~
   :*  method
       u.access
-      ?:(=(%api-key method) '' (fall refresh ''))
+      secret
       ?:(=(%api-key method) ~ expires)
-      (fall account account.from-jwt)
+      identity
       label.from-jwt
       scopes
   ==
@@ -460,6 +471,7 @@
     %oauth
   =/  from-jwt  (jwt-account token)
   ?:  (wrong-provider provider token account.from-jwt)  ~
+  ?.  (account-fields-valid token '' account.from-jwt '')  ~
   `[method token '' ?:(=(%oauth method) (jwt-expiry token) ~) account.from-jwt label.from-jwt '']
 ::
 ++  wrong-provider
