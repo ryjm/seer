@@ -17,6 +17,10 @@ Reviews use SM-2 by default. With [RWKV scheduling](RWKV.md) enabled and configu
   has no other effect. The masked page contains neither the answer nor the
   card's title, ID, back or assistant history. Other text in braces is shown as
   written.
+- If a publisher kicks a stack watch, Seer keeps the cached stack and does
+  not automatically watch it again. **Shared** and the stack page show
+  **Disconnected** while the watch is absent. Choose **Reconnect** in
+  **Shared** to follow the stack again.
 - **Copy stack** merges a followed stack into the local stack of the same name.
   Local-only cards stay. Matching cards get the publisher's content but keep
   your progress and queue status. New cards start with no local grades.
@@ -199,8 +203,9 @@ with `node --test tools/check-ship-alignment.test.mjs`.
 - `desk/app/seer/index.hoon` renders complete pages and HTMX fragments.
 - `desk/app/seer.hoon` handles routes, form data, state changes, and persistent state.
 - GET routes render the review queue, library, shared stacks, and stack details.
-- POST routes decode typed commands and record authoritative effect receipts before rendering the result.
-- A review grade form posts to `/apps/seer/actions/conditional-answer` with `head-revision`, the revision of the card it shows; `/seer/stacks.json` returns the same value beside `review`. The ship records the answer only while that card is still the review head at that revision, its row is stored under its own name, and, for a card in one of the ship's own stacks, the review slot under its name holds no other card. Otherwise it records an `answered-item` receipt with status `conflict` and reason `review-head-moved`, `review-card-changed`, `review-card-misfiled` or `review-slot-taken`, logs and schedules nothing, and answers 409. The last two hold at the current revision until the stored rows change, so the review page shows such a card without grade forms. A desk without that route answers 404 and grades nothing. Old pages post to `/apps/seer/actions/answer`, which grades the named card as before.
+- POST routes decode typed commands and look up the operation receipt before rendering the result.
+- A review grade form posts to `/apps/seer/actions/conditional-answer` with `head-revision`, the revision of the card it shows; `/seer/stacks.json` returns the same value beside `review`. The ship records the answer only while that card is still the review head at that revision, its row is stored under its own name, and, for a card in one of the ship's own stacks, the review slot under its name holds no other card. Otherwise it records an `answered-item` receipt with status `conflict` and reason `review-head-moved`, `review-card-changed`, `review-card-misfiled` or `review-slot-taken`, logs and schedules nothing, and answers 409. The last two hold at the current revision until the stored rows change, so the review page shows such a card without grade forms. A desk without that route answers 404 and grades nothing. Old pages post to `/apps/seer/actions/answer`. If the form omits `head-revision`, the ship grades the named card without checking that it is the review head; if the field is present, the same check applies.
+- For a followed card, Seer makes a local copy first. The copy and grade commit together under the `answered-item` receipt, with no separate copy poke. If the copy fails, Seer refuses the answer and logs no grade. A local card with the same ID or a conflicting review slot gives `card-id-in-use`.
 - `GET /apps/seer/review/reveal?head=REVISION` renders the review page with a cloze card's answers while that card is the review head at that revision; for any other revision it renders the review page as usual, with a cloze card masked.
 - `hx-boost`, `hx-target`, `hx-select`, and `hx-swap` replace the `#seer-app` fragment. A page answers a request from htmx (`HX-Request: true`) without the shared scripts and styles in its head, which htmx would discard, and carries `Vary: HX-Request`.
 - Pages and ordinary forms work without JavaScript. Selecting a local file and computing RWKV predictions require JavaScript.
@@ -334,14 +339,21 @@ A larger change fails with `affected-limit` and has no library effect.
 You can unfollow a followed stack of any size. The 256-entity limit on
 plans is unchanged.
 
-At 4,096 receipts, the current epoch stops admitting new commands except
-history clearing. Looking up an unrecorded ID in that epoch returns
+If too few receipt slots remain for dispatch and results, Seer refuses a
+new question, change, web fetch, login, account import, or catalog refresh
+with `receipt-limit`. At 4,096 receipts in an epoch, Seer refuses new
+commands from callers except history clearing and dispatches no new work.
+Attempts already dispatched can still finish, including their redirects
+and login polling, without recording another receipt.
+
+Looking up an unrecorded ID at the ceiling returns
 `budget-exhausted` with reason `receipt-limit` and effect `none`, not
 `outcome-unknown`. Neither result authorizes a retry. Reconcile outstanding
 operations before clearing history in Settings. Clearing retires the epoch
 and keeps its acknowledgement. Retired epochs reject replay.
-Reload forms after retirement. Native forms carry the same command identity,
-including when JavaScript is disabled.
+Reload forms after retirement. Native forms carry the epoch and operation ID
+even without JavaScript. With JavaScript, each rendered form gets a fresh
+operation ID that stays the same across retries of that form.
 
 ### Attach durable assistant context
 
@@ -355,7 +367,7 @@ The browser accepts four source kinds:
 
 - **Note**: pasted facts, constraints, examples, or background.
 - **Ship file**: a text-compatible file, directory, or whole desk from any desk on this ship, or a file another ship has shared. The picker loads the selected desk's file list on its own; type to fuzzy-filter, and results rank as you type with no extra requests. The first result attaches the whole desk; directory entries appear above files.
-- **Local file**: a browser-selected text file up to 128 KB.
+- **Local file**: a browser-selected UTF-8 text file up to 128 KB.
 - **Web page**: a public HTTP or HTTPS page fetched by this ship under the destination policy below.
 
 Directory and desk acquisition returns bounded text or **listing-only**
@@ -428,7 +440,8 @@ to stop serving it; snapshots already fetched by other ships remain on those
 ships.
 The Ship file picker can also list another ship's shared files: enter the
 ship name, wait for its manifest, and select an entry to fill the path.
-Recent picks appear as one-click chips above the file search.
+The picker shows the first 500 entries and reports the total if there are
+more. Recent picks appear as one-click chips above the file search.
 
 ### Create cards from a source
 
@@ -586,7 +599,9 @@ reason with `ref: null` and a `count` of unlisted references. Partial
 observation is not proof that no relevant card exists.
 
 Plans are limited to 64 operations, 131,072 operation-text bytes, and 256
-affected entities. A `create-card` operation without a `card_id` receives one
+affected entities. Preview counts the change request, affected parent
+stacks, and sources archived by deletions toward that limit.
+A `create-card` operation without a `card_id` receives one
 derived from its title (lowercase letters and digits, runs of anything else
 become one dash, `card-` before a leading digit, at most 48 characters
 including the prefix); an existing card with that id is a
@@ -605,6 +620,8 @@ The brief is documentation for a developer, who inspects the repository and impl
 ## Card assistant
 
 Each card has an **Assistant** panel. Use **Ask** to request an explanation.
+Just before dispatch, Seer checks again for a reusable answer in case an
+identical question finished while this one waited.
 
 Use **Edit** to revise an owned card. Subscribed cards support **Ask** only.
 
@@ -670,7 +687,8 @@ refresh is issued with a 30-second deadline, and both tokens rotate in the
 event that releases the waiting work. Only one refresh is in flight per
 provider. A `400`, `401`, or `403` answer is terminal: Settings says the ship
 can no longer renew the sign-in, and you sign in again. Other failures set a
-one-minute cooldown. Signing out cancels an in-flight renewal.
+one-minute cooldown. If work still needs the account, Seer retries renewal
+when the cooldown ends. Signing out cancels an in-flight renewal.
 
 Importing a credential file copies its tokens; it does not share them. Once
 the ship renews an imported OAuth account, the provider has rotated the
@@ -731,3 +749,7 @@ cannot reverse an external side effect, so cancelled provider work is also
 attempt, distinct from transport retry, and may incur another charge. An
 agent reload keeps in-flight requests and timers, and re-checks every running
 attempt's deadline against `now`.
+
+To cancel work, retry a question or change, or dismiss a question, the
+form must still match the work's incarnation, attempt, and execution state.
+On `stale-form`, reload the page.
