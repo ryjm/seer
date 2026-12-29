@@ -208,6 +208,112 @@
     (expect-eq !>(limit) !>(prompt-bytes.packet.exact))
     (expect-eq !>(`%budget-omitted) !>(reason:(snag 0 entries.packet.short)))
   ==
+::  Construct the expected trial directly from selections in canonical
+::  order. Finalize it independently of the optional admission loop.
+++  full-packet
+  |=  [req=packet-request sources=(map @tas context-source) store=evidence-state]
+  ^-  context-packet
+  %*  .  *context-packet
+    request         req
+    created-at      fixed-now
+    prompt-version  2
+    schema-version  3
+    entries
+      %+  turn  selections.req
+      |=  pick=evidence-selection
+      (selection-entry:ev pick req sources store)
+  ==
+++  check-packet
+  |=  [expected=context-packet sources=(map @tas context-source) store=evidence-state]
+  ^-  tang
+  =/  want  (store-packet:ev ~zod fixed-now expected sources store)
+  =/  got  (build-packet:ev ~zod fixed-now request.expected sources store)
+  (expect-eq !>(%.y) !>(=(want got)))
+::
+++  test-many-optional-excerpts
+  ^-  tang
+  =/  text  (crip (reap 6.400 'a'))
+  =/  pub  (publish-snapshot:ev ~zod fixed-now source text %full '' ~ %note *evidence-state)
+  =/  sources  (~(put by *(map @tas context-source)) %note source.pub)
+  =/  picks=(list evidence-selection)
+    %+  turn  (gulf 1 64)
+    |=  k=@ud
+    [%note (mul 100 (dec k)) `(mul 100 k) %.y %.n]
+  =/  req  %*(. request selections picks, max-bytes 131.072)
+  =/  full  (full-packet req sources store.pub)
+  ?>  (levy entries.full included:ev)
+  =/  initial
+    %+  turn  entries.full
+    |=  entry=packet-entry
+    entry(end start.entry, reason `%budget-omitted)
+  ?>  (full-trials-fit:ev full initial sources store.pub)
+  =/  want  (store-packet:ev ~zod fixed-now full sources store.pub)
+  =/  got  (build-packet:ev ~zod fixed-now req(selections (flop picks)) sources store.pub)
+  (expect-eq !>(%.y) !>(=(want got)))
+::
+++  test-optional-prompt-boundary
+  ^-  tang
+  =/  text  'aé"\\\0a\01z'
+  =/  pub  (publish-snapshot:ev ~zod fixed-now source text %full '' ~ %note *evidence-state)
+  =/  sources  (~(put by *(map @tas context-source)) %note source.pub)
+  =/  picks=(list evidence-selection)
+    :~  [%note 0 `4 %.y %.n]
+        [%note 1 ~ %.y %.n]
+        [%note 2 ~ %.y %.n]
+        [%note 7 ~ %.y %.y]
+    ==
+  =/  req  %*(. request selections picks, max-bytes 9.999)
+  =/  full  (full-packet req sources store.pub)
+  =/  a  (snag 0 entries.full)
+  =/  b  (snag 1 entries.full)
+  =/  c  (snag 2 entries.full)
+  =/  d  (snag 3 entries.full)
+  ?>  =(`%invalid-range reason.c)
+  =/  skip  b(end start.b, reason `%budget-omitted)
+  =/  trial  full(entries ~[a skip c d])
+  =.  trial  trial(max-bytes.request (met 3 (prompt:ev trial store.pub)))
+  =.  full  full(max-bytes.request (met 3 (prompt:ev full store.pub)))
+  ?>  (packet-fits:ev trial sources store.pub)
+  ::  Exercise the guard with a partially omitted second range. Completing
+  ::  it drops metadata. Both endpoints fit but the middle trial does not.
+  =/  prefix  b(end 7, reason `%budget-omitted)
+  =/  initial  ~[a(end 0, reason `%budget-omitted) prefix c d]
+  ?>  (packet-fits:ev full(entries initial) sources store.pub)
+  ?>  !(packet-fits:ev full(entries ~[a prefix c d]) sources store.pub)
+  ?>  (packet-fits:ev full sources store.pub)
+  ?>  !(full-trials-fit:ev full initial sources store.pub)
+  ;:  weld
+    (check-packet full sources store.pub)
+    (check-packet trial sources store.pub)
+  ==
+::
+++  test-optional-projection-boundary
+  ^-  tang
+  =/  pub  published
+  =/  sources  (~(put by *(map @tas context-source)) %note source.pub)
+  =/  picks=(list evidence-selection)  ~[[%note 0 `3 %.y %.n] [%note 3 ~ %.y %.n]]
+  =/  req  %*(. request selections picks, max-bytes 262.144)
+  =/  full  (full-packet req sources store.pub)
+  =/  a  (snag 0 entries.full)
+  =/  b  (snag 1 entries.full)
+  =/  trial  full(entries ~[a b(end start.b, reason `%budget-omitted)])
+  =/  bytes
+    |=  packet=context-packet
+    (met 3 (en:json:html (packet-projection:ev packet sources store.pub 262.144)))
+  ::  Each quote adds two bytes in the card and four in the embedded
+  ::  prompt. The attempt appears only in the projection.
+  =/  gap  (sub 261.120 (bytes trial))
+  =.  trial
+    %=  trial
+      front.request    (crip (reap (div gap 6) '"'))
+      attempt.request  (pow 10 (mod gap 6))
+    ==
+  =.  full  full(request request.trial)
+  ?>  =(261.120 (bytes trial))
+  ?>  (lte (met 3 (prompt:ev full store.pub)) max-bytes.request.full)
+  ?>  (gth (bytes full) 261.120)
+  (check-packet trial sources store.pub)
+::
 ++  test-nul-excerpt
   ^-  tang
   =/  saved  (publish-snapshot:ev ~zod fixed-now source 'a\00\00éb' %full '' ~ %note *evidence-state)
