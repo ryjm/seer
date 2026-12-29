@@ -93,6 +93,113 @@ const stubEngine = async (engine, weights) => {
 
 const engineOf = (rows) => async () => ({ predict: () => rows });
 
+async function checkPayload(change, expected, label) {
+  const served = await files();
+  const cfg = served[CONFIG[0]];
+  const base = cfg.artifact_url;
+  const manifest = JSON.parse(new TextDecoder().decode(served[base]));
+  const payload = { config: cfg, manifest, rows: scores.map(row => ({ ...row })) };
+  change(payload);
+  served[CONFIG[0]] = payload.config;
+  served[base] = bytes(JSON.stringify(payload.manifest));
+  cfg.artifact_hash = await sha256Hex(served[base]);
+
+  const { fetch, requests, posts } = stubFetch(served);
+  const [body, warnings] = await quiet(() => run({ fetch, base, engine: engineOf(payload.rows) }));
+  if (expected) {
+    assert.deepEqual(warnings, ["Error: rwkv: " + expected], label);
+    assert.equal(body, null, label);
+    assert.equal(posts.length, 0, label);
+  } else {
+    assert.deepEqual(warnings, [], label);
+    assert.equal(posts.length, 1, label);
+    assert.equal(body, posts[0].body, label);
+  }
+  return requests;
+}
+
+test("config must be an object", async () => {
+  for (const value of [null, [], false, 1, "config"]) {
+    await checkPayload(p => { p.config = value; }, "invalid config");
+  }
+});
+
+test("revlog offsets and counts must be nonnegative integers even when the sum matches", async () => {
+  for (const base of [-1, 0.5, null, "0"]) {
+    await checkPayload(({ config }) => {
+      config.revlog_base = base;
+      config.revlog_count = base + config.revlog.length;
+    }, "incomplete revlog");
+  }
+});
+
+test("manifest must contain engine and weights objects", async () => {
+  for (const value of [null, [], 1, {}, { engine: {} }, { weights: {} },
+    { engine: null, weights: {} }, { engine: {}, weights: [] }]) {
+    await checkPayload(p => { p.manifest = value; }, "invalid manifest");
+  }
+});
+
+test("external manifests reject invalid and non-HTTP file URLs before fetching either file", async () => {
+  for (const url of ["data:,bytes", "javascript:void(0)", "file:", "https://"]) {
+    const requests = await checkPayload(({ manifest }) => {
+      manifest.weights.url = url;
+    }, "missing or invalid file URL");
+    assert.equal(requests.length, 2);
+  }
+});
+
+test("prediction batches require a revlog with string card identifiers", async () => {
+  for (const value of [null, {}, "events"]) {
+    await checkPayload(({ config }) => { config.revlog = value; }, "invalid revlog");
+  }
+  for (const event of [null, false, [], {}, ...["owner", "stack", "item"].map(
+    key => ({ ...scores[0], [key]: 1 }),
+  )]) {
+    await checkPayload(({ config }) => { config.revlog[1] = event; }, "invalid revlog event 1");
+  }
+});
+
+test("seeded config, manifest and engine payloads post only valid batches", async () => {
+  let seed = 0x7301;
+  function random() {
+    let t = seed += 0x6d2b79f5;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  }
+  const pick = values => values[Math.floor(random() * values.length)];
+  for (let i = 0; i < 200; i++) {
+    const field = pick(["owner", "stack", "item"]);
+    const file = pick(["engine", "weights"]);
+    const bad = pick([null, false, 42, []]);
+    const index = pick([0, 1]);
+    const [mutate, error] = pick([
+      [() => {}, null],
+      [p => { p.config = bad; }, "invalid config"],
+      [p => { p.config.revlog_count += pick([-1, 0.5, 1]); }, "incomplete revlog"],
+      [p => { p.config.revlog[index][field] = bad; }, "invalid revlog event " + index],
+      [p => { p.manifest[file] = bad; }, "invalid manifest"],
+      [p => { p.manifest[file].url = bad; }, "missing or invalid file URL"],
+      [p => { p.rows = {}; }, "engine output is not a list"],
+      [p => { p.rows[index] = bad; }, "bad engine row " + index + ": " + JSON.stringify(bad)],
+      [p => { p.rows.splice(index, 1); }, "engine omitted 1 cards"],
+    ]);
+    await checkPayload(p => {
+      const { config, manifest, rows } = p;
+      const item = "item-" + Math.floor(random() * 1e6);
+      config.revlog[0].item = rows[1].item = item;
+      if (random() < 0.5) config.revlog.push({ ...config.revlog[index] });
+      config.revlog_base = 0;
+      config.revlog_count = config.revlog.length;
+      manifest[file].url = pick(["", "./"]) + manifest[file].url;
+      for (const row of rows) row.r = random();
+      if (random() < 0.5) rows.reverse();
+      mutate(p);
+    }, error, "case " + i);
+  }
+});
+
 test("manifest hash mismatch never pokes", async () => {
   const { fetch, posts } = stubFetch(await files("00".repeat(32)));
   const [body] = await quiet(() => run({ fetch, engine: stubEngine, base: "http://ship/" }));

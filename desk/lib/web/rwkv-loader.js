@@ -73,6 +73,10 @@
     return bytes;
   }
 
+  function isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
   function cardKey(row) {
     return JSON.stringify([row.owner, row.stack, row.item]);
   }
@@ -80,10 +84,17 @@
   // One score per distinct card, regardless of answer count or row order.
   function pokeBody(config, rows, operationId) {
     if (!Array.isArray(rows)) throw new Error("rwkv: engine output is not a list");
+    if (!Array.isArray(config.revlog)) throw new Error("rwkv: invalid revlog");
     var missing = new Set();
-    config.revlog.forEach(function (event) { missing.add(cardKey(event)); });
+    config.revlog.forEach(function (event, i) {
+      if (!isObject(event) || typeof event.owner !== "string" ||
+          typeof event.stack !== "string" || typeof event.item !== "string") {
+        throw new Error("rwkv: invalid revlog event " + i);
+      }
+      missing.add(cardKey(event));
+    });
     var predictions = rows.map(function (row, i) {
-      var ok = row !== null && typeof row === "object" &&
+      var ok = isObject(row) &&
         typeof row.owner === "string" && row.owner.charAt(0) === "~" &&
         typeof row.stack === "string" && row.stack !== "" &&
         typeof row.item === "string" && row.item !== "" &&
@@ -224,12 +235,15 @@
     var config = await fetchBody(deps, url, {
       credentials: "same-origin", redirect: "error",
     }, "config");
+    if (!isObject(config)) throw new Error("rwkv: invalid config");
     var base = config.revlog_base;
     if (config.fresh || config.head === null ||
         (!previous && base === undefined && config.revlog_count === undefined)) return config;
 
     var rows = config.revlog;
-    if (!Array.isArray(rows) || base + rows.length !== config.revlog_count) {
+    if (!Number.isInteger(base) || base < 0 ||
+        !Number.isInteger(config.revlog_count) || config.revlog_count < 0 ||
+        !Array.isArray(rows) || base + rows.length !== config.revlog_count) {
       throw new Error("rwkv: incomplete revlog");
     }
     if (base === 0) return config;
@@ -284,10 +298,22 @@
     var manifest = JSON.parse(new TextDecoder().decode(
       await fetchFile(base.href, manifestHash),
     ));
+    if (!isObject(manifest) || !isObject(manifest.engine) || !isObject(manifest.weights)) {
+      throw new Error("rwkv: invalid manifest");
+    }
     var files = [manifest.engine, manifest.weights].map(function (file) {
       var hex = digest(file.sha256);
-      if (!onShip && typeof file.url !== "string") throw new Error("rwkv: missing or invalid file URL");
-      return { hex: hex, url: onShip ? storeUrl(hex) : new URL(file.url, base).href };
+      if (onShip) return { hex: hex, url: storeUrl(hex) };
+      var url;
+      try {
+        if (typeof file.url === "string") url = new URL(file.url, base);
+      } catch {
+        throw new Error("rwkv: missing or invalid file URL");
+      }
+      if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+        throw new Error("rwkv: missing or invalid file URL");
+      }
+      return { hex: hex, url: url.href };
     });
     var key = files[0].hex + " " + files[1].hex;
     if (!kept.engine || kept.files !== key) {
