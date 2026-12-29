@@ -641,11 +641,16 @@
         (proposal-preview:effects our.bol now.bol stacks.state versions.operating.state u.draft evidence.state learning.state)
       ``json+!>((preview-json:effects preview (slav %ud i.t.t.t.t.path)))
         [%x %learning @ ~]
+      ::  Bound the whole encoded %uv segment to 4 KiB before parsing.
       ?:  (gth (met 3 i.t.t.path) 4.096)
         ``json+!>((error-json 'invalid-query' 'learning'))
       =/  query
         %-  mole
-        |.  (need ((soft ,[context-scope @t ai-provider @ud @ud [@t @t @t] (unit @ux)]) (cue (slav %uv i.t.t.path))))
+        |.
+        =/  packed  (slav %uv i.t.t.path)
+        =/  value  (need ((soft ,[context-scope @t ai-provider @ud @ud [@t @t @t] (unit @ux)]) (cue packed)))
+        ?>  =(packed (jam value))
+        value
       =/  result=json
         ?~  query  (error-json 'invalid-query' 'learning')
         =/  [scope=context-scope objective=@t provider=ai-provider limit=@ud max-bytes=@ud content=[@t @t @t] snapshot=(unit @ux)]  u.query
@@ -1056,7 +1061,13 @@
     =(`'true' (get-header:http 'hx-request' header-list.request.inbound-request))
   =/  =request-line
     (fall (rust raw-url ;~(plug apat:de-purl:html yque:de-purl:html)) *request-line)
-  ?:  |(?=(^ (find "%00" raw-url)) (lien raw-url |=(c=@ =(0 c))))
+  =/  has-nul
+    |=  raw=tape
+    |(?=(^ (find "%00" raw)) (lien raw |=(c=@ =(0 c))))
+  ?:  (has-nul raw-url)
+    =/  query-start  (find "?" raw-url)
+    ?:  ?~(query-start %.y (has-nul (scag u.query-start raw-url)))
+      (respond-payload eyre-id (json-status 400 (error-json 'invalid-query' 'path')))
     ?:  ?&  =(%'GET' method.request.inbound-request)
             ::  A raw NUL can prevent the query parser from returning a path.
             ?|  ?=([[~ [%apps %seer %operation-result ~]] ^] request-line)

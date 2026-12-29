@@ -156,7 +156,10 @@ test("prediction batches require a revlog with string card identifiers", async (
   for (const event of [null, false, [], {}, ...["owner", "stack", "item"].map(
     key => ({ ...scores[0], [key]: 1 }),
   )]) {
-    await checkPayload(({ config }) => { config.revlog[1] = event; }, "invalid revlog event 1");
+    const requests = await checkPayload(({ config }) => {
+      config.revlog[1] = event;
+    }, "invalid revlog event 1");
+    assert.deepEqual(requests.map(r => r.url), [CONFIG[0]]);
   }
 });
 
