@@ -6,6 +6,9 @@
 
 mod fixtures;
 
+use std::sync::OnceLock;
+use std::thread;
+
 use rwkv_engine::seer;
 use rwkv_engine::Engine;
 use serde_json::json;
@@ -14,14 +17,21 @@ use serde_json::Value;
 const MINUTE: i64 = 60_000;
 
 fn fresh() -> seer::Replay {
-    seer::Replay::new(Engine::load(&fixtures::weights()).expect("load weights"))
+    seer::Replay::new(Engine::load(fixtures::weights_bytes()).expect("load weights"))
 }
 
 /// The fixture revlog's events, in answer order.
-fn events() -> Vec<Value> {
-    let revlog: Value =
-        serde_json::from_str(include_str!("fixtures/revlog.json")).expect("revlog json");
-    revlog["events"].as_array().expect("events").clone()
+fn events() -> &'static [Value] {
+    #[derive(serde::Deserialize)]
+    struct Revlog {
+        events: Vec<Value>,
+    }
+    static EVENTS: OnceLock<Vec<Value>> = OnceLock::new();
+    EVENTS.get_or_init(|| {
+        serde_json::from_str::<Revlog>(include_str!("fixtures/revlog.json"))
+            .expect("revlog json")
+            .events
+    })
 }
 
 /// Engine input: `events`, queried `after` ms past the newest answer.
@@ -31,7 +41,16 @@ fn input_at(events: &[Value], after: i64) -> Vec<u8> {
         .map(|event| event["answered_at"].as_i64().expect("answered_at"))
         .max()
         .expect("an answer");
-    serde_json::to_vec(&json!({ "now_ms": newest + after, "events": events })).expect("json")
+    #[derive(serde::Serialize)]
+    struct Input<'a> {
+        events: &'a [Value],
+        now_ms: i64,
+    }
+    serde_json::to_vec(&Input {
+        events,
+        now_ms: newest + after,
+    })
+    .expect("json")
 }
 
 fn input(events: &[Value]) -> Vec<u8> {
@@ -43,25 +62,39 @@ fn scores(replay: &mut seer::Replay, input: &[u8]) -> String {
     String::from_utf8(replay.predict(input).expect("predict")).expect("utf-8")
 }
 
+fn planned_answers(input: &[u8]) -> Vec<rwkv_engine::ReviewInput> {
+    let input: seer::Input = serde_json::from_slice(input).expect("input");
+    seer::plan(&input).expect("plan").answers
+}
+
 /// How many answers `replay` adds to reach the replay of `input`; it adds
 /// them.
 fn needs(replay: &mut seer::Replay, input: &[u8]) -> usize {
-    let input: seer::Input = serde_json::from_slice(input).expect("input");
-    replay.replay(seer::plan(&input).expect("plan").answers)
+    replay.replay(planned_answers(input))
 }
 
 #[test]
 fn an_engine_fed_review_after_review_predicts_what_a_fresh_one_does() {
     let events = events();
-    let mut kept = fresh();
-    for n in [200, 201, 202, 230, events.len()] {
-        let input = input(&events[..n]);
-        assert_eq!(
-            scores(&mut kept, &input),
-            scores(&mut fresh(), &input),
-            "{n} answers"
-        );
-    }
+    let inputs = [200, 201, 202, 230, events.len()].map(|n| (n, input(&events[..n])));
+    thread::scope(|scope| {
+        let references = inputs
+            .each_ref()
+            .map(|(_, input)| scope.spawn(move || scores(&mut fresh(), input)));
+        let mut kept = fresh();
+        let actual = inputs
+            .each_ref()
+            .map(|(n, input)| (*n, scores(&mut kept, input)));
+        for ((n, actual), reference) in actual.into_iter().zip(references) {
+            assert_eq!(actual, reference.join().unwrap(), "{n} answers");
+        }
+    });
+}
+
+#[test]
+fn a_fresh_replay_needs_every_planned_answer() {
+    let input = input(&events()[..5]);
+    assert_eq!(needs(&mut fresh(), &input), planned_answers(&input).len());
 }
 
 #[test]
@@ -71,22 +104,39 @@ fn a_new_answer_replays_only_itself() {
     scores(&mut kept, &input(&events[..200]));
     assert_eq!(needs(&mut kept, &input(&events[..201])), 1);
     scores(&mut kept, &input(&events[..230]));
-    assert_eq!(needs(&mut kept, &input(&events)), events.len() - 230);
+    assert_eq!(needs(&mut kept, &input(events)), events.len() - 230);
 }
 
 #[test]
 fn a_later_query_with_no_new_answer_replays_none() {
     let events = events();
-    let later = input_at(&events, 15 * MINUTE);
+    let later = input_at(events, 15 * MINUTE);
     let mut kept = fresh();
-    let first = scores(&mut kept, &input(&events));
-    assert_eq!(scores(&mut kept, &input(&events)), first);
+    let first = scores(&mut kept, &input(events));
+    assert_eq!(scores(&mut kept, &input(events)), first);
     assert_eq!(scores(&mut kept, &later), scores(&mut fresh(), &later));
     assert_eq!(needs(&mut kept, &later), 0);
 }
 
+fn assert_replays_from_a_fresh_state(before: &[Value], after: &[Value]) {
+    let before = input(before);
+    let after = input(after);
+    let actual = {
+        let mut kept = fresh();
+        scores(&mut kept, &before);
+        scores(&mut kept, &after)
+    };
+    assert_eq!(actual, scores(&mut fresh(), &after));
+
+    let mut kept = fresh();
+    scores(&mut kept, &before);
+    let answers = planned_answers(&after);
+    let planned_len = answers.len();
+    assert_eq!(kept.replay(answers), planned_len);
+}
+
 #[test]
-fn an_input_that_does_not_extend_the_last_replay_replays_from_a_fresh_state() {
+fn deleting_a_card_replays_from_a_fresh_state() {
     let events = events();
     let card = |event: &Value| ["owner", "stack", "item"].map(|key| event[key].clone());
     let deleted: Vec<Value> = events
@@ -94,36 +144,31 @@ fn an_input_that_does_not_extend_the_last_replay_replays_from_a_fresh_state() {
         .filter(|event| card(event) != card(&events[0]))
         .cloned()
         .collect();
-    let gap: Vec<Value> = [&events[..100], &events[101..]].concat();
-    let shorter = &events[..events.len() - 5];
-    let mut regraded = events.clone();
+    assert_replays_from_a_fresh_state(events, &deleted);
+}
+
+#[test]
+fn inserting_an_earlier_answer_replays_from_a_fresh_state() {
+    let events = events();
+    let gap = [&events[..100], &events[101..]].concat();
+    assert_replays_from_a_fresh_state(&gap, events);
+}
+
+#[test]
+fn regrading_an_earlier_answer_replays_from_a_fresh_state() {
+    let events = events();
+    let mut regraded = events.to_vec();
     regraded[5]["grade"] = json!(match events[5]["grade"].as_str() {
         Some("easy") => "hard",
         _ => "easy",
     });
-    let cases = [
-        ("a card deleted", &events[..], &deleted[..]),
-        ("an answer before the newest held", &gap[..], &events[..]),
-        ("an earlier answer regraded", &events[..], &regraded[..]),
-        ("fewer answers than held", &events[..], shorter),
-    ];
-    for (name, before, after) in cases {
-        let after = input(after);
-        let mut kept = fresh();
-        scores(&mut kept, &input(before));
-        assert_eq!(
-            scores(&mut kept, &after),
-            scores(&mut fresh(), &after),
-            "{name}"
-        );
-        let mut kept = fresh();
-        scores(&mut kept, &input(before));
-        assert_eq!(
-            needs(&mut kept, &after),
-            needs(&mut fresh(), &after),
-            "{name}"
-        );
-    }
+    assert_replays_from_a_fresh_state(events, &regraded);
+}
+
+#[test]
+fn fewer_answers_than_held_replay_from_a_fresh_state() {
+    let events = events();
+    assert_replays_from_a_fresh_state(events, &events[..events.len() - 5]);
 }
 
 #[test]
@@ -141,7 +186,7 @@ fn a_rejected_input_leaves_the_last_replay() {
     restart["answered_at"] = json!(at);
     let rejected = [&events[..n], std::slice::from_ref(&restart)].concat();
     assert!(kept.predict(&input(&rejected)).is_err());
-    let resumed = input(&events);
+    let resumed = input(events);
     assert_eq!(needs(&mut kept, &resumed), 1);
     assert_eq!(
         scores(&mut kept, &resumed),
@@ -152,7 +197,7 @@ fn a_rejected_input_leaves_the_last_replay() {
 
 #[test]
 fn prediction_rejects_nonfinite_recall_instead_of_emitting_null() {
-    let mut weights = fixtures::weights();
+    let mut weights = fixtures::weights_bytes().to_vec();
     // The int8 projection has four row scales followed by 128 codes per row.
     // All weights are finite, but summing the first logit overflows.
     let name = b"p_linear.weight";

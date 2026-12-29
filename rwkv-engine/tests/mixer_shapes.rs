@@ -4,7 +4,7 @@ use rwkv_engine::Engine;
 
 #[test]
 fn missing_mixer_values_fail_at_load_time() {
-    let weights = fixtures::weights();
+    let weights = fixtures::weights_bytes();
     for (tensor, elements) in [
         ("time_mixer.rkvdag_lerp", 8 * 64),
         ("time_mixer.bonus", 64),
@@ -12,7 +12,7 @@ fn missing_mixer_values_fail_at_load_time() {
     ] {
         // Give one active tensor a zero-width last dimension and remove its
         // f32 payload. The file is complete, but the layer cannot use it.
-        let mut data = weights.clone();
+        let mut data = weights.to_vec();
         let name = format!("rwkv_modules.0.blocks.0.{tensor}");
         let offset = data
             .windows(name.len())

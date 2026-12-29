@@ -14,6 +14,7 @@
 mod fixtures;
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use rwkv_engine::seer;
 use rwkv_engine::Engine;
@@ -43,12 +44,15 @@ struct Reference {
     cases: Vec<CaseR>,
 }
 
-fn reference() -> Reference {
-    let text = match std::env::var("RWKV_REFERENCE") {
-        Ok(path) => std::fs::read_to_string(&path).expect("read RWKV_REFERENCE"),
-        Err(_) => include_str!("fixtures/reference-r.json").to_owned(),
-    };
-    serde_json::from_str(&text).expect("reference json")
+fn reference() -> &'static Reference {
+    static REFERENCE: OnceLock<Reference> = OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        let text = match std::env::var("RWKV_REFERENCE") {
+            Ok(path) => std::fs::read_to_string(&path).expect("read RWKV_REFERENCE"),
+            Err(_) => include_str!("fixtures/reference-r.json").to_owned(),
+        };
+        serde_json::from_str(&text).expect("reference json")
+    })
 }
 
 /// Translation: each %seer input of tests/fixtures/cases.json through this
@@ -63,10 +67,10 @@ fn translation_matches_the_fork_on_hand_written_rows() {
     }
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("fixtures/cases.json")).expect("cases json");
-    let fork = reference().cases;
+    let fork = &reference().cases;
     assert_eq!(cases.len(), fork.len());
     let mut replay = seer::Replay::new(engine());
-    for (case, fork) in cases.iter().zip(&fork) {
+    for (case, fork) in cases.iter().zip(fork) {
         assert_eq!(case.name, fork.name);
         let input = serde_json::to_vec(&case.input).expect("input json");
         let out = replay.predict(&input).expect("predict");
@@ -88,7 +92,7 @@ fn translation_matches_the_fork_on_hand_written_rows() {
 }
 
 fn engine() -> Engine {
-    Engine::load(&fixtures::weights()).expect("load weights")
+    Engine::load(fixtures::weights_bytes()).expect("load weights")
 }
 
 fn predict() -> Vec<Row> {
@@ -103,10 +107,10 @@ fn predict() -> Vec<Row> {
 #[test]
 fn kernel_final_recall_matches_the_fork() {
     let native = predict();
-    let fork = reference().cards;
+    let fork = &reference().cards;
     assert_eq!(native.len(), fork.len());
     let mut max = 0f64;
-    for (native, fork) in native.iter().zip(&fork) {
+    for (native, fork) in native.iter().zip(fork) {
         assert_eq!(
             (&native.owner, &native.stack, &native.item),
             (&fork.owner, &fork.stack, &fork.item)
@@ -129,10 +133,10 @@ fn kernel_warm_up_steps_match_the_fork() {
     let input: seer::Input = serde_json::from_slice(REVLOG).expect("revlog json");
     let plan = seer::plan(&input).expect("plan");
     let mut engine = engine();
-    let fork = reference().steps;
+    let fork = &reference().steps;
     assert_eq!(plan.answers.len(), fork.len());
     let mut max = 0f64;
-    for (index, (answer, fork)) in plan.answers.iter().zip(&fork).enumerate() {
+    for (index, (answer, fork)) in plan.answers.iter().zip(fork).enumerate() {
         let mut query = answer.clone();
         query.is_query = true;
         query.ease = None;
@@ -159,7 +163,7 @@ fn kernel_warm_up_steps_match_the_fork() {
 fn kernel_show_time_recall_matches_the_fork() {
     let input: seer::Input = serde_json::from_slice(REVLOG).expect("revlog json");
     let plan = seer::show_time_plan(&input).expect("plan");
-    let fork = reference().shown;
+    let fork = &reference().shown;
     assert_eq!(plan.answers.len(), fork.len());
     assert_eq!(plan.shown.len(), plan.answers.len());
     let mut seen = HashSet::new();
@@ -167,7 +171,7 @@ fn kernel_show_time_recall_matches_the_fork() {
     let mut max = 0f64;
     let mut checked = 0;
     for (index, ((answer, shown), fork)) in
-        plan.answers.iter().zip(&plan.shown).zip(&fork).enumerate()
+        plan.answers.iter().zip(&plan.shown).zip(fork).enumerate()
     {
         let first = seen.insert(answer.card_id);
         assert_eq!(shown.is_none(), first, "show-time query at answer {index}");
