@@ -254,6 +254,7 @@ test("publication in a reused build directory", {
     [name, sha256(readFileSync(join(dir, name)))]));
   const before = snapshot(complete);
   assert.ok(before["manifest.json"]);
+  assert.equal(before["engine.wasm"], text("rwkv-engine/engine.wasm.sha256").trim());
   t.beforeEach(() => cpSync(complete, out, { recursive: true }));
   t.afterEach(() => rmSync(out, { recursive: true, force: true }));
 
@@ -298,23 +299,42 @@ test("publication in a reused build directory", {
     assert.ok(!existsSync(fresh));
   });
 
+  // Reuse the verified engine, but let Cargo resolve the real license tree.
+  function republish(extra) {
+    const bin = mkdtempSync(join(work, "bin-"));
+    stub(bin, "cargo", "set -eu",
+      'case "$1" in',
+      '  --version|tree) PATH="$ORIGINAL_PATH" exec cargo "$@" ;;',
+      '  build)',
+      '    release="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"',
+      '    mkdir -p "$release"',
+      '    cp -f "$BUILT_ENGINE" "$release/rwkv_engine.wasm" ;;',
+      '  *) exit 1 ;;',
+      'esac');
+    return run({
+      PATH: `${bin}:${work}:${process.env.PATH}`, ORIGINAL_PATH: process.env.PATH,
+      BUILT_ENGINE: join(complete, "engine.wasm"), ...extra,
+    });
+  }
+
   await t.test("a rebuild sweeps abandoned manifests only in its output directory", () => {
     const nested = join(out, "nested");
     mkdirSync(nested);
     const stale = ".manifest.aB12cd";
     for (const dir of [out, nested, work]) writeFileSync(join(dir, stale), "");
     writeFileSync(join(out, ".manifest.654321"), "partial");
-    const rebuilt = run();
+    const rebuilt = republish();
     assert.equal(rebuilt.status, 0, rebuilt.stderr);
     assert.deepEqual(readdirSync(out).filter(name => name.startsWith(".manifest.")), []);
     for (const dir of [nested, work]) assert.ok(existsSync(join(dir, stale)));
     assert.equal(sha256(readFileSync(join(out, "manifest.json"))), before["manifest.json"]);
+    assert.equal(sha256(readFileSync(join(out, "THIRD-PARTY-LICENSES"))), before["THIRD-PARTY-LICENSES"]);
   });
 
   await t.test("a failed manifest allocation cleans up the path it returned", (t) => {
     stub(work, "mktemp", 'PATH="$ORIGINAL_PATH" mktemp "$@" || exit 1', "exit 42");
     t.after(() => rmSync(join(work, "mktemp")));
-    const failed = run({ ORIGINAL_PATH: process.env.PATH });
+    const failed = republish();
     assert.equal(failed.status, 42, failed.stderr);
     assert.deepEqual(readdirSync(out).filter(name => name.startsWith(".manifest.")), []);
     assert.deepEqual(snapshot(), before);
@@ -326,7 +346,7 @@ test("publication in a reused build directory", {
       'hash=$(if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi) || exit 1',
       '[[ $hash == "$FAIL_DIGEST "* ]] && exit 42',
       'echo "$hash"');
-    const failed = run({ ORIGINAL_PATH: process.env.PATH, FAIL_DIGEST: before["manifest.json"] });
+    const failed = republish({ FAIL_DIGEST: before["manifest.json"] });
     assert.equal(failed.status, 42, failed.stderr);
     assert.ok(!existsSync(join(out, "manifest.json")));
     assert.deepEqual(readdirSync(out).filter(name => name.startsWith(".manifest.")), []);
