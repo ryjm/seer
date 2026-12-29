@@ -8356,6 +8356,122 @@
     (expect-eq !>((peek-stack fresh %s1)) !>((peek-stack after %s1)))
   ==
 ::
+++  stack-swap
+  |=  [core=agent:gall url=@t]
+  ^-  simple-payload:http
+  =/  res  -:(send core owner %'GET' url ~[['hx-request' 'true']] ~)
+  ?>  =(200 (status res))
+  ?>  =(`'HX-Request' (get-header:http 'vary' headers.response-header.res))
+  res
+::
+++  test-stack-poll-fragments
+  ^-  tang
+  =/  base  '/apps/seer/stack/~zod/s1'
+  =/  check
+    |=  [core=agent:gall query=@t id=tape waiting=?]
+    ^-  tang
+    =/  remote  =("remote-files" id)
+    =/  url  (cat 3 base query)
+    =/  escaped  (en-xml:html ;/((trip url)))
+    =/  full  (stack-swap core ?:(remote (cat 3 base '?remote=~nec') base))
+    =/  res  (stack-swap core url)
+    =/  page  (trip q:(need data.full))
+    =/  markup  (trip q:(need data.res))
+    =/  doc  (need (de-xml:html (crip (slag (lent "<!doctype html>") markup))))
+    =/  body  (snag 1 c.doc)
+    ?>  =(3 (lent c.body))
+    =/  region  (snag 2 c.body)
+    ::  Compare both counters and every returned form byte for byte.
+    =/  same
+      |=  node=manx
+      ?=(^ (find (en-xml:html node) page))
+    =/  ops  (form-values res "operation-id")
+    =/  epochs  (form-values res "idempotency-epoch")
+    =/  epoch  (peek-epoch core)
+    ;:  weld
+      (expect-eq !>(%.y) !>((same (snag 0 c.body))))
+      (expect-eq !>(%.y) !>((same (snag 1 c.body))))
+      (expect-eq !>(%.y) !>(?=(^ (find "id=\"review-count\"" markup))))
+      (expect-eq !>(%.y) !>(?=(^ (find "id=\"inbox-count\"" markup))))
+      (expect-eq !>(%.y) !>(?=(^ (find "id=\"{id}\"" markup))))
+      (expect-eq !>(waiting) !>(?=(^ (find "hx-trigger=\"every 2s\"" markup))))
+      (expect-eq !>(waiting) !>(?=(^ (find "hx-get=\"{escaped}\"" markup))))
+      (expect-eq !>(waiting) !>(?=(^ (find "hx-select=\"#{id}\"" markup))))
+      (expect-eq !>(%.y) !>(?:(=("questions-" (scag 10 id)) (levy c.region same) (same region))))
+      (expect-eq !>(!remote) !>(?=(^ ops)))
+      (expect-eq !>((lent ops)) !>((lent epochs)))
+      (expect-eq !>(%.y) !>((levy ops |=(op=@t ?=(^ (slaw %ux op))))))
+      (expect-eq !>(%.y) !>((levy epochs |=(e=@t =(e epoch)))))
+    ==
+  =/  poll-id
+    |=  [kind=tape key=*]
+    (skip "{kind}-{(scow %ux (sham key))}" |=(ch=@t =('.' ch)))
+  =/  question  core:connected-question
+  =/  done  +:(on-arvo:question (request-wire question %question %q1 1) (finished 429 ~ 'slow down'))
+  =/  sources  core:pending-shared-file
+  =/  file  (~(got by contexts:(saved sources)) %file)
+  =.  sources  (do sources [%new-item ~zod ~zod %s1 %c1 'Card' *perm-config 'front' 'back'])
+  =.  sources  (do sources [%add-context-source %extra [%stack ~zod %s1 `%c1] %clay 'Extra' locator.file ''])
+  =/  extra  (~(got by contexts:(saved sources)) %extra)
+  =/  ready  (take-clay sources %file generation.file 'Stack file')
+  =.  ready  (take-clay ready %extra generation.extra 'Card file')
+  =/  pending  (do navigation [%fetch-remote-manifest ~nec])
+  =/  fact=sign:agent:gall  [%fact %noun !>([%0 `(list manifest-entry)`~[[/notes/txt 'Notes' %txt 10]]])]
+  =/  listed  +:(on-agent:pending /shared-manifest/~nec fact)
+  =/  history  (poll-id "questions" [~zod %s1 %c1])
+  =/  stack-id  (poll-id "sources" [~zod %s1 ~])
+  =/  card-id  (poll-id "sources" [~zod %s1 `%c1])
+  ;:  weld
+    (check question '?fragment=questions&item=c1' history %.y)
+    (check done '?fragment=questions&item=c1' history %.n)
+    (check sources '?fragment=sources' stack-id %.y)
+    (check ready '?fragment=sources' stack-id %.n)
+    (check sources '?fragment=sources&item=c1' card-id %.y)
+    (check ready '?fragment=sources&item=c1' card-id %.n)
+    (check pending '?remote=~nec&fragment=remote' "remote-files" %.y)
+    (check listed '?remote=~nec&fragment=remote' "remote-files" %.n)
+  ==
+::
+++  test-stack-poll-validation
+  ^-  tang
+  =/  core  core:connected-question
+  =/  base  '/apps/seer/stack/~zod/s1'
+  =/  poll  '?fragment=questions&item=c1'
+  =/  full  (stack-swap core base)
+  =/  fallback
+    |=  query=@t
+    (expect-eq !>(%.y) !>(=(full (stack-swap core (cat 3 base query)))))
+  =/  native  |=(url=@t -:(send core owner %'GET' url ~ ~))
+  =/  denied
+    |=  who=[ship ?]
+    (status -:(send core who %'GET' (cat 3 base poll) ~[['hx-request' 'true']] ~))
+  =/  other  '/apps/seer/stack/~nec/s1'
+  ;:  weld
+    (fallback '?fragment=unknown')
+    (fallback '?fragment=questions')
+    (fallback '?fragment=sources&item=bad%2Fid')
+    (fallback '?fragment=questions&item=missing')
+    (fallback '?fragment=sources&item=')
+    (fallback '?fragment=sources&fragment=sources')
+    (fallback '?fragment=questions&item=c1&item=c1')
+    (fallback '?fragment=remote')
+    (expect-eq !>(%.y) !>(=((native base) (native (cat 3 base poll)))))
+    (expect-eq !>(%.y) !>(=((stack-swap core other) (stack-swap core (cat 3 other poll)))))
+    (expect-eq !>([307 307]) !>([(denied guest) (denied forged)]))
+  ==
+::
+++  test-stack-poll-size
+  ^-  tang
+  =/  file  (~(got by contexts:(saved core:pending-shared-file)) %file)
+  =/  core  (do (bulk-follow 100) [%add-context-source %file [%stack ~nec %bulk ~] %clay 'File' locator.file ''])
+  =/  full  (stack-swap core '/apps/seer/stack/~nec/bulk')
+  =/  part  (stack-swap core '/apps/seer/stack/~nec/bulk?fragment=sources')
+  =/  small  (need data.part)
+  ;:  weld
+    (expect-eq !>(%.y) !>(?=(^ (find "hx-trigger=\"every 2s\"" (trip q.small)))))
+    (expect-eq !>(%.y) !>((gth p:(need data.full) (mul 20 p.small))))
+  ==
+::
 ++  test-stack-polls-leave-composers-alone
   ^-  tang
   =/  core  +:(web-source core:connected-question %page 'https://example.com/a')
