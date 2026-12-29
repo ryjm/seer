@@ -1056,9 +1056,12 @@
     =(`'true' (get-header:http 'hx-request' header-list.request.inbound-request))
   =/  =request-line
     (fall (rust raw-url ;~(plug apat:de-purl:html yque:de-purl:html)) *request-line)
-  ?^  (find "%00" raw-url)
+  ?:  |(?=(^ (find "%00" raw-url)) (lien raw-url |=(c=@ =(0 c))))
     ?:  ?&  =(%'GET' method.request.inbound-request)
-            ?=([[~ [%apps %seer %operation-result ~]] ^] request-line)
+            ::  A raw NUL can prevent the query parser from returning a path.
+            ?|  ?=([[~ [%apps %seer %operation-result ~]] ^] request-line)
+                =(`0 (find "/apps/seer/operation-result?" raw-url))
+            ==
         ==
       (respond-payload eyre-id invalid-operation-query)
     (respond-payload eyre-id not-found:gen)
@@ -1137,6 +1140,7 @@
     (respond-payload eyre-id (json-status status (error-json code seg)))
   ?~  sha  (refuse 400 'invalid-sha256')
   ?~  type  (refuse 415 'unsupported-type')
+  ?:  (gth (met 3 q.data) p.data)  (refuse 400 'invalid-body')
   ?.  =(u.sha (rev 3 32 (shay data)))  (refuse 400 'hash-mismatch')
   ?:  (~(has by rwkv-blobs.state) u.sha)
     (respond-payload eyre-id [[204 ~] ~])
@@ -1218,7 +1222,7 @@
     %-  pairs:enjs:format
     :~  ['used' (numb:enjs:format used)]
         ['cap' (numb:enjs:format rwkv-store-cap)]
-        ['remaining' (numb:enjs:format (sub rwkv-store-cap used))]
+        ['remaining' (numb:enjs:format (sub rwkv-store-cap (min used rwkv-store-cap)))]
         ['blobs' [%a blobs]]
     ==
   ::
@@ -1965,8 +1969,23 @@
 ++  rwkv-predictions-form
   |=  fields=(map @t @t)
   ^-  (unit action)
-  =/  top  (rush (form-got fields 'head') dem)
-  =/  artifact  (rush (form-got fields 'artifact') hex)
+  =/  raw-head  (form-got fields 'head')
+  =/  raw-artifact  (form-got fields 'artifact')
+  ?.  &(!=('' raw-head) (lte (met 3 raw-head) 20))  ~
+  ?.  &(!=('' raw-artifact) (lte (met 3 raw-artifact) 64))  ~
+  =/  top  (rush raw-head dem)
+  ?~  top  ~
+  =/  artifact  (rush raw-artifact hex)
+  ?~  artifact  ~
+  =/  parse-ppm
+    |=  value=json
+    ^-  (unit @ud)
+    ?.  ?=([%n *] value)  ~
+    ?:  (gth (met 3 p.value) 7)  ~
+    =/  ppm  (rush p.value dem)
+    ?~  ppm  ~
+    ?.  (lte u.ppm 1.000.000)  ~
+    ppm
   ::  the replay takes only answers to our own cards, so every row the
   ::  loader sends names our ship: match its text before parsing a ship
   ::
@@ -1979,9 +1998,7 @@
   =/  rows
     %+  biff  (de:json:html (form-got fields 'predictions'))
     =,  dejs-soft:format
-    (ar (ot ~[owner+(ci parse-owner so) stack+so item+so ppm+ni]))
-  ?~  top  ~
-  ?~  artifact  ~
+    (ar (ot ~[owner+(ci parse-owner so) stack+so item+so ppm+parse-ppm]))
   ?~  rows  ~
   =/  r=(map card-key @rd)
     %-  malt
