@@ -6488,7 +6488,10 @@
 ::
 ++  live-revlog
   ^-  (list [id=@ud ev=review-event])
-  =/  log  (bap:revlog-on review-log.state)
+  ::  +tap:in walks the tree right to left, just like +bap:revlog-on.
+  ::  It needs no key comparisons and has a native jet.
+  ::
+  =/  log  ~(tap in review-log.state)
   =|  open=(map card-key ?)
   =|  out=(list [id=@ud ev=review-event])
   ::  no step here can crash: skip the trace hint each would push
@@ -6532,6 +6535,26 @@
   =/  selected  ?:(=(%due selection) review-items.stack items.stack)
   %+  turn  ~(val by selected)
   |=  =item  [author.content.item name.stack name.item]
+::
+::  Round as +unm:chrono:userlib does, folding the half millisecond
+::  into the epoch. A second has 2^64 ticks. For 13 decimal digits
+::  +scot gives d.ddd.ddd.ddd.ddd, so keep the five groups directly.
+::
+++  rwkv-ms
+  |=  at=@da
+  ^-  json
+  !.
+  =/  ms  (rsh 6 (mul (sub at ^~((sub ~1970.1.1 (div ~s1 2.000)))) 1.000))
+  =/  txt  (scot %ud ms)
+  ?.  =(17 (met 3 txt))  (numb:enjs:format ms)
+  :-  %n
+  %+  can  3
+  :~  [1 txt]
+      [3 (rsh [3 2] txt)]
+      [3 (rsh [3 6] txt)]
+      [3 (rsh [3 10] txt)]
+      [3 (rsh [3 14] txt)]
+  ==
 ::
 ::  +rwkv-json: what the browser loader needs to run the engine.
 ::  probabilities cross the boundary as integer parts per million. the
@@ -6578,18 +6601,32 @@
       :-  'revlog'
       :-  %a
       ?:  fresh  ~
+      ::  +live-revlog admits only our own cards.
+      ::
+      =/  author=json  [%s (scot %p our.bol)]
       %+  turn  (slag base live)
       |=  [id=@ud ev=review-event]
-      %-  pairs
-      :~  ['id' (numb id)]
-          ['owner' [%s (scot %p owner.key.ev)]]
-          ['stack' [%s stack.key.ev]]
-          ['item' [%s item.key.ev]]
-          ['grade' [%s grade.ev]]
-          ['kind' [%s kind.ev]]
-          ['shown_at' (time shown-at.ev)]
-          ['answered_at' (time answered-at.ev)]
-      ==
+      ^-  json
+      !.
+      =/  num=json
+        ?:  (lth id 1.000)  [%n (scot %ud id)]
+        ::  Four digits have the same leading group as the timestamps.
+        ?:  (gte id 10.000)  (numb id)
+        =/  txt  (scot %ud id)
+        [%n (can 3 ~[[1 txt] [3 (rsh [3 2] txt)]])]
+      ::  The eight constant keys always form this same map. The
+      ::  revlog test compares the noun and its encoding with +pairs.
+      ::
+      :-  %o
+      :+  ['item' [%s item.key.ev]]
+        [['owner' author] ~ [['grade' [%s grade.ev]] ~ ~]]
+      :+  ['stack' [%s stack.key.ev]]
+        :+  ['kind' [%s kind.ev]]
+          ~
+        :+  ['answered_at' (rwkv-ms answered-at.ev)]
+          [['shown_at' (rwkv-ms shown-at.ev)] [['id' num] ~ ~] ~]
+        ~
+      ~
   ==
 ::
 ++  sm2-reviews
