@@ -1270,6 +1270,45 @@
     (expect-eq !>(`(list review)`~[(card-in %c3) (card-in %c1) (card-in %c4) (card-in %c5)]) !>(uncapped))
   ==
 ::
+++  test-read-effective-review-queue
+  ^-  tang
+  =/  core  (rwkv-answered rwkv-deck ~[%c2])
+  =.  core  (do core [%set-rwkv-config (rwkv-on 2)])
+  =/  stacks  %*(. read-query kind %stack)
+  =/  cards  %*(. read-query kind %card, stack `%s1, limit 1)
+  =/  first  (peek-read core cards)
+  =/  overview  (peek-context core)
+  =/  before  (peek-read core stacks)
+  =.  core  (do core (predict (head-of core) ~[[%c1 .~0.1] [%c2 .~0.99]]))
+  =/  queue  (peek-queue core)
+  =/  resumed  (peek-read core %*(. read-query since `(json-text overview 'watermark')))
+  =/  counts  (json-field (json-field resumed 'counts') 'card')
+  =/  page  (peek-read core stacks(since `(json-text before 'watermark')))
+  =/  row  (snag 0 (json-rows page 'stacks'))
+  =/  expired  (peek-read core cards(cursor `(json-text first 'next_cursor')))
+  =/  selected  cards(id `%c1)
+  =/  fresh  (peek-read core selected)
+  =/  included  (snag 0 (json-rows fresh 'cards'))
+  =/  excluded  (snag 0 (json-rows (peek-read core cards(id `%c2)) 'cards'))
+  =/  later  (when core (add fixed-now rwkv-max-age))
+  =/  reverted  (peek-read later selected(since `(json-text fresh 'watermark')))
+  =/  other  (peek-read core %*(. read-query owner `~nec))
+  ;:  weld
+    (expect-eq !>(2) !>((lent queue)))
+    (expect-eq !>((card-in %c1)) !>((snag 0 queue)))
+    (expect-eq !>(n+'2') !>((json-field counts 'review_queued')))
+    (expect-eq !>(n+'4') !>((json-field counts 'sm2_review_queued')))
+    (expect-eq !>(n+'0') !>((json-field (json-field (json-field other 'counts') 'card') 'review_queued')))
+    (expect-eq !>(n+'2') !>((json-field row 'review_count')))
+    (expect-eq !>(n+'4') !>((json-field row 'sm2_review_count')))
+    (expect-eq !>('snapshot-expired') !>((json-text expired 'status')))
+    (expect-eq !>(b+%.y) !>((json-field included 'queued')))
+    (expect-eq !>(b+%.n) !>((json-field included 'sm2_queued')))
+    (expect-eq !>(b+%.n) !>((json-field excluded 'queued')))
+    (expect-eq !>(b+%.y) !>((json-field excluded 'sm2_queued')))
+    (expect-eq !>(b+%.n) !>((json-field (snag 0 (json-rows reverted 'cards')) 'queued')))
+  ==
+::
 ::  cards with equal scores keep the order the queue lists cards in, as
 ::  they always have, however many share a score; 0 and -0 are equal
 ::  scores, so cards scored with either keep that order too
@@ -3423,13 +3462,16 @@
 ++  test-shared-path-must-be-a-file
   ^-  tang
   =/  check
-    |=  [initial=? later=? expected=[listed=? served=(unit @t)]]
+    |=  [initial=(unit @t) later=(unit @t) expected=[registered=? sizes=(list @ud) served=(unit @t)]]
     ^-  tang
     =/  attempt
       |.
       =/  core  (do ag [%share-clay-context /base/notes/txt])
-      =/  listed  (~(has by shared-context:(saved core)) /base/notes/txt)
-      [listed (watch-shared-notes (at-time core in-one-hour))]
+      =/  registered  (~(has by shared-context:(saved core)) /base/notes/txt)
+      =/  peer  ~(. core %*(. bol src ~nec, now in-one-hour))
+      =/  manifest  ;;([%0 (list manifest-entry)] (shared-payload -:(on-watch:peer /shared-context)))
+      =/  sizes  (turn +.manifest |=(entry=manifest-entry size.entry))
+      [registered sizes (watch-shared-notes peer)]
     =/  result
       %+  mock  [attempt %9 2 %0 1]
       |=  [ref=* pax=*]
@@ -3437,21 +3479,28 @@
       ?+  pax  ~
         [%cy *]
           =/  first  =(pax /cy/~zod/base/(scot %da fixed-now)/notes/txt)
-          ?:  ?:(first initial later)  ``[`0 ~]
+          ?:  ?=(^ ?:(first initial later))  ``[`0 ~]
           ``[~ ~]
         [%cw *]  ``[1 fixed-now]
         [%ct *]  ``~[/notes/txt/child/txt]
         [%cx *]
-          ?:  =(pax /cx/~zod/base/(scot %da in-one-hour)/notes/txt)  ``~['Updated']
-          ``~['Text']
+          =/  first  =(pax /cx/~zod/base/(scot %da fixed-now)/notes/txt)
+          ``(need ?:(first initial later))
       ==
     ?:  ?=(%2 -.result)  [leaf+"shared watch failed" p.result]
     ?>  ?=(%0 -.result)
     (expect-eq !>(expected) !>(p.result))
+  =/  limit=@t  (lsh [3 131.071] 'x')
+  =/  oversized=@t  (lsh [3 131.072] 'x')
   ;:  weld
-    (check %.y %.y [%.y `'Updated'])
-    (check %.n %.n [%.n ~])
-    (check %.y %.n [%.y ~])
+    (check `'Text' `'Updated' [%.y ~[7] `'Updated'])
+    (check ~ ~ [%.n ~ ~])
+    (check `'Text' ~ [%.y ~ ~])
+    (check `'' `'Updated' [%.n ~ ~])
+    (check `'Text' `'' [%.y ~ ~])
+    (check `limit `limit [%.y ~[131.072] `limit])
+    (check `oversized `'Updated' [%.n ~ ~])
+    (check `'Text' `oversized [%.y ~ ~])
   ==
 
 ++  test-import-requires-tab
@@ -7204,6 +7253,23 @@
     (expect-eq !>('unchanged') !>((json-text current 'status')))
   ==
 ::
+++  test-legacy-read-watermark
+  ^-  tang
+  =/  core  (do ag [%begin-capture %cap 'Capture' 'Goal' 'Source' 'Owner'])
+  =/  query  %*(. read-query kind %capture)
+  =/  page  (peek-read core query)
+  ::  A stale cursor used to return this same tuple on failure.
+  =/  epoch  epoch.operating:(saved core)
+  =/  rev  (need (get-number:net page 'scope_revision'))
+  =/  legacy  (scot %uv (jam [epoch rev (shax (jam query))]))
+  =/  retry  (peek-read core query(since `legacy))
+  =/  current  (peek-read core query(since `(json-text retry 'watermark')))
+  ;:  weld
+    (expect-eq !>('ok') !>((json-text retry 'status')))
+    (expect-eq !>(1) !>((lent (json-rows retry 'captures'))))
+    (expect-eq !>('unchanged') !>((json-text current 'status')))
+  ==
+::
 ++  test-failed-read-watermarks
   ^-  tang
   =/  core  (do ag [%new-stack %s1 'One' ~])
@@ -7335,6 +7401,30 @@
   =/  core  (do ag [%new-stack %s1 'Stack' ~])
   =.  core  (do core [%add-context-source %file [%stack ~zod %s1 ~] %clay 'File' '/~nec/base/fixture/txt' ''])
   [core (scot %ud generation:(~(got by contexts:(peek-ai core)) %file))]
+::
+++  test-shared-file-fact-versions
+  ^-  tang
+  =/  [core=agent:gall gen=@ta]  pending-shared-file
+  =/  reply
+    |=  fact=sign:agent:gall
+    ^-  [context-status (unit acquired-context)]
+    =/  peer  ~(. core %*(. bol src ~nec))
+    =.  peer  +:(on-agent:peer /shared-fetch/file/[gen] fact)
+    =/  st  (saved peer)
+    =/  source  (~(got by contexts.st) %file)
+    :-  status.source
+    ?~  snapshot.source  ~
+    =/  snap  (~(got by snapshots.evidence.st) u.snapshot.source)
+    `[(~(got by blobs.evidence.st) blob.snap) coverage.snap origin-revision.snap]
+  =/  file=acquired-context  ['Notes' %full `'42']
+  ;:  weld
+    (expect-eq !>([%ready `['Notes' %full ~]]) !>((reply [%fact %noun !>([%0 'File' %txt 'Notes'])])))
+    (expect-eq !>([%ready `file]) !>((reply [%fact %noun !>([%1 'File' %txt file])])))
+    (expect-eq !>([%failed ~]) !>((reply [%fact %noun !>([%0 'File' %txt ''])])))
+    (expect-eq !>([%failed ~]) !>((reply [%fact %noun !>([%0 'File' %txt (lsh [3 131.072] 'x')])])))
+    (expect-eq !>([%failed ~]) !>((reply [%fact %noun !>([%1 'File' %txt file(coverage %listing)])])))
+    (expect-eq !>([%failed ~]) !>((reply [%fact %noun !>([%2 'File' %txt 'Notes'])])))
+  ==
 ::
 ::  These wains are also a full file reply and an empty manifest.
 ::  Only the %noun facts should succeed; either mark ends both watches.

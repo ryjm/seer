@@ -754,8 +754,11 @@
   |=  query=(unit agent-read)
   ^-  json
   =/  request  ?~(query orientation-query u.query)
+  =/  reviews=(list review)
+    ?.  ?=(?(%orientation %stack %card) kind.request)  ~
+    all-reviews
   =/  read-core
-    (agent-reader:reader our.bol now.bol observation-view operating.state request)
+    (agent-reader:reader our.bol now.bol observation-view operating.state request reviews)
   ?~  query  (error:read-core 'invalid-query')
   page.read-core
 ::
@@ -2159,12 +2162,33 @@
       %hoon  %js  %mjs  %ts  %tsx  %jsx  %py  %rs  %go  %toml  %yaml  %yml
   ==
 ::
+++  valid-shared-file
+  |=  file=acquired-context
+  ^-  ?
+  ?&  =(%full coverage.file)
+      !=('' content.file)
+      (lte (met 3 content.file) 131.072)
+  ==
+::
+::  Registration grants access to a path. Both watches read it afresh.
+++  read-shared-file
+  |=  pax=path
+  ^-  (unit acquired-context)
+  =/  loc  (spat [(scot %p our.bol) pax])
+  =/  loaded=(each acquired-context tang)
+    (mule |.((read-clay-context loc %share)))
+  ?:  ?=(%| -.loaded)  ~
+  ?.  (valid-shared-file p.loaded)  ~
+  `p.loaded
+::
 ++  shared-manifest
   ^-  (list manifest-entry)
-  %+  turn  ~(tap by shared-context.state)
+  %+  murn  ~(tap by shared-context.state)
   |=  [pax=path entry=shared-entry]
-  ^-  manifest-entry
-  [pax label.entry mark.entry size.entry]
+  ^-  (unit manifest-entry)
+  =/  file  (read-shared-file pax)
+  ?~  file  ~
+  `[pax label.entry mark.entry (met 3 content.u.file)]
 ::
 ++  clay-desk-rev
   |=  dek=@tas
@@ -3905,19 +3929,13 @@
     =/  file-mark=@ta  (rear `path`t.pax.act)
     ?.  (~(has in clay-text-marks) file-mark)  [~ state]
     =/  label  (spat [(scot %p our.bol) pax.act])
-    =/  loaded=(each acquired-context tang)
-      (mule |.((read-clay-context label %share)))
-    ?:  ?=(%| -.loaded)  [~ state]
-    =/  content=@t  content.p.loaded
-    ?:  ?|  =(0 (met 3 content))
-            (gth (met 3 content) 131.072)
-        ==
-      [~ state]
+    =/  file  (read-shared-file pax.act)
+    ?~  file  [~ state]
     =/  old  (~(get by shared-context.state) pax.act)
     =/  file-rev=@ud  ?~(old 1 +(rev.u.old))
     =.  shared-context.state
       %+  ~(put by shared-context.state)  pax.act
-      [file-rev label file-mark (met 3 content)]
+      [file-rev label file-mark (met 3 content.u.file)]
     [~ state(shared-manifest-rev +(shared-manifest-rev.state))]
       %unshare-clay-context
     ?.  =(our.bol src.bol)  [~ state]
@@ -5878,14 +5896,10 @@
   ^-  (quip card _state)
   =/  entry  (~(get by shared-context.state) pax)
   ?~  entry  ~|(%shared-file-not-listed !!)
-  =/  loc  (spat [(scot %p our.bol) pax])
-  =/  loaded=(each acquired-context tang)
-    (mule |.((read-clay-context loc %share)))
-  ?:  ?=(%| -.loaded)  ~|(%shared-file-unreadable !!)
-  ?:  (gth (met 3 content.p.loaded) 131.072)
-    ~|(%shared-file-too-large !!)
+  =/  file  (read-shared-file pax)
+  ?~  file  ~|(%shared-file-unreadable !!)
   :_  state
-  :~  [%give %fact ~ %noun !>([%1 label.u.entry mark.u.entry p.loaded])]
+  :~  [%give %fact ~ %noun !>([%1 label.u.entry mark.u.entry u.file])]
       [%give %kick ~ ~]
   ==
 ::
@@ -5909,6 +5923,17 @@
   ^-  card
   [%pass [%shared-fetch id (scot %ud generation) ~] %agent [who %seer] %leave ~]
 ::
+++  decode-shared-file
+  |=  =cage
+  ^-  (unit acquired-context)
+  ?.  =(%noun p.cage)  ~
+  =/  current  ((soft ,[%1 @t @tas acquired=acquired-context]) q.q.cage)
+  ?^  current  `acquired.u.current
+  ::  Earlier publishers sent the full text without a Clay revision.
+  =/  legacy  ((soft ,[%0 @t @tas content=@t]) q.q.cage)
+  ?~  legacy  ~
+  `[content.u.legacy %full ~]
+::
 ++  take-shared-fetch
   |=  [id=@tas =cage]
   ^-  (quip card _state)
@@ -5923,20 +5948,15 @@
     (shared-fetch-timeout id generation.source)
   ::  The first reply ends the read even if the publisher never kicks.
   =^  cards  state
-    =/  payload
-      ?.  =(%noun p.cage)  ~
-      ((soft ,[%1 label=@t mark=@tas acquired=acquired-context]) q.q.cage)
-    ?~  payload
+    =/  file  (decode-shared-file cage)
+    ?~  file
       (fail-shared-fetch id 'That ship sent an unexpected reply.')
-    ?:  ?|  !=(%full coverage.acquired.u.payload)
-            =(0 (met 3 content.acquired.u.payload))
-            (gth (met 3 content.acquired.u.payload) 131.072)
-        ==
+    ?.  (valid-shared-file u.file)
       %+  fail-shared-fetch  id
       'The shared file is empty or larger than 128 KB.'
     =.  outstanding-keens.state
       (~(del by outstanding-keens.state) id)
-    (accept-context source content.acquired.u.payload %full locator.source origin-revision.acquired.u.payload %shared-clay)
+    (accept-context source content.u.file %full locator.source origin-revision.u.file %shared-clay)
   [[(leave-shared-fetch id generation.source who.u.keen) cards] state]
 ::
 ++  shared-fetch-timeout

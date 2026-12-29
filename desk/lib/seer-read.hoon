@@ -58,15 +58,32 @@
   ?:((lte (met 3 value) 256) value '')
 ::
 ++  agent-reader
-  |=  [our=@p now=@da view=agent-view control=agent-state query=agent-read]
+  |=  [our=@p now=@da view=agent-view control=agent-state query=agent-read reviews=(list review)]
   =?  owner.query
       ?&(?=(~ owner.query) ?=(?(%stack %card) kind.query))
     `our
   =/  normalized  query(cursor ~, since ~)
-  ::  Sign-out and renewal can change orientation without touching
-  ::  any entity index. The view contains only redacted account data.
+  ::  Predictions can change or expire without touching the SM-2 indexes.
+  ::  Bind cursors and watermarks to just the queue data this scope shows.
+  =/  due
+    %+  skim  reviews
+    |=  rev=review
+    ?&  ?~(owner.query %.y =(u.owner.query who.rev))
+        ?~(stack.query %.y =(u.stack.query stack.rev))
+        ?~(id.query %.y =(u.id.query ?:(=(%stack kind.query) stack.rev item.rev)))
+    ==
+  =/  due-by-stack=(map @tas @ud)
+    ?.  =(%stack kind.query)  ~
+    %+  roll  due
+    |=  [rev=review totals=(map @tas @ud)]
+    (~(put by totals) stack.rev +((~(gut by totals) stack.rev 0)))
+  =/  due-cards=(set @tas)
+    ?.  =(%card kind.query)  ~
+    (silt (turn due |=(rev=review item.rev)))
   =/  fingerprint
-    ?:  =(%orientation kind.query)  (shax (jam [normalized accounts.view]))
+    ?:  =(%orientation kind.query)  (shax (jam [normalized accounts.view (lent due)]))
+    ?:  =(%stack kind.query)  (shax (jam [normalized due-by-stack]))
+    ?:  =(%card kind.query)  (shax (jam [normalized due-cards]))
     (shax (jam normalized))
   =/  scope=agent-read-scope
     [kind.query owner.query stack.query card.query status.query]
@@ -104,8 +121,9 @@
     =/  catalog
       (fall (~(get by read-indexes.control) [%model ~ ~ ~ ~]) *agent-read-index)
     (max scope-revision revision.catalog)
+  ::  The unversioned tuple was also issued for failed reads.
   =/  watermark=@t
-    (scot %uv (jam [epoch.control scope-revision fingerprint]))
+    (scot %uv (jam [epoch.control scope-revision fingerprint %1]))
   =/  collection=@t
     ?-  kind.query
       %orientation  'work'
@@ -134,9 +152,11 @@
     =/  idx  (count-at [kind owner.query ~ ~ ~])
     :-  (scot %tas kind)
     %-  pairs:enjs:format
-    :~  ['total' (numb:enjs:format total.idx)]
-        ['review_queued' (numb:enjs:format queued.idx)]
-        ['without_provenance' (numb:enjs:format evidence-gaps.idx)]
+    :-  ['total' (numb:enjs:format total.idx)]
+    :-  ['without_provenance' (numb:enjs:format evidence-gaps.idx)]
+    ?.  =(%card kind)  ~[['review_queued' (numb:enjs:format queued.idx)]]
+    :~  ['review_queued' (numb:enjs:format (lent due))]
+        ['sm2_review_queued' (numb:enjs:format queued.idx)]
     ==
   ++  capabilities
     ^-  json
@@ -446,7 +466,8 @@
           ['title' s+?:(detail title (short-label title))]
           ['title_omitted' b+?&(!detail (gth (met 3 title) 256))]
           ['card_count' (numb:enjs:format total.idx)]
-          ['review_count' (numb:enjs:format queued.idx)]
+          ['review_count' (numb:enjs:format (~(gut by due-by-stack) id.key 0))]
+          ['sm2_review_count' (numb:enjs:format queued.idx)]
           ['evidence_gap_count' (numb:enjs:format evidence-gaps.idx)]
           ['card_tool' s+'seer/get-stack']
       ==
@@ -464,7 +485,8 @@
             ['title' s+?:(detail title (short-label title))]
             ['title_omitted' b+?&(!detail (gth (met 3 title) 256))]
             ['box' (numb:enjs:format box.learn.itm)]
-            ['queued' b+(~(has by review-items.stk) id.key)]
+            ['queued' b+(~(has in due-cards) id.key)]
+            ['sm2_queued' b+(~(has by review-items.stk) id.key)]
             ['has_provenance' b+?=(^ origin)]
         ==
       ?.  detail  `base
