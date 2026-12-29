@@ -11,9 +11,9 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import test, { after } from "node:test";
+import test, { after, describe } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
@@ -533,6 +533,7 @@ async function tab(t) {
   ({ targetId } = await cdp("Target.createTarget", { url: "about:blank", browserContextId }));
   const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
   const send = (method, params) => cdp(method, params, sessionId);
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   const run = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
       expression, awaitPromise: true, returnByValue: true,
@@ -653,41 +654,6 @@ exit 1
   await assert.rejects(launch(join(dir, "missing"), t.after.bind(t)), /ENOENT/);
 });
 
-test("open requires a new, ready document and reports navigation failures", needsChromium, async (t) => {
-  const server = await ship(t);
-  const browser = await tab(t);
-  const url = server.origin + REVIEW;
-  await browser.open(url);
-  server.render = () => "<h1>Reloaded</h1>";
-  await browser.open(url);
-  assert.equal(await browser.run(`document.querySelector("h1").textContent`), "Reloaded");
-  await assert.rejects(browser.open(url + "#session"), /did not start a new document/);
-  await assert.rejects(browser.open("about:blank", 5), /Timed out waiting for about:blank to load with htmx/);
-  assert.equal(await browser.run("typeof window.settled"), "undefined");
-  await assert.rejects(browser.open("http://127.0.0.1:1/"), /Page.navigate .*net::ERR_UNSAFE_PORT/);
-});
-
-function styledPage(content) {
-  const html = `<!doctype html><html><head>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>${styles}</style><script>${htmx}</script><script>${shell}</script>
-    </head><body><main id="seer-app">${content}</main></body></html>`;
-  return `data:text/html;charset=utf-8;base64,${Buffer.from(html).toString("base64")}`;
-}
-
-test("increased contrast gives panel dividers the same edge as inputs", needsChromium, async (t) => {
-  const browser = await tab(t);
-  await browser.open(styledPage('<div class="panel"><input></div>'));
-  for (const value of ["light", "dark"]) {
-    await browser.send("Emulation.setEmulatedMedia", { features: [
-      { name: "prefers-color-scheme", value }, { name: "prefers-contrast", value: "more" },
-    ] });
-    const [line, edge] = await browser.run(`['.panel', 'input'].map(selector =>
-      getComputedStyle(document.querySelector(selector)).borderTopColor)`);
-    assert.equal(line, edge, value);
-  }
-});
-
 function flipBarPoint(browser) {
   return browser.run(`(() => {
     const r = document.querySelector(".flip-bar").getBoundingClientRect();
@@ -701,6 +667,33 @@ async function click(browser, point, clickCount = 1) {
   }
 }
 
+// A cloze card, shaped like +cloze-card: the ship sends the answer only when
+// the reveal link is followed.
+function cloze(revision, shown, history = "") {
+  const bar = shown
+    ? `<a class="flip-bar" href="${REVIEW}" hx-push-url="false">Hide answer</a>
+       <div class="review-answer">back</div>
+       <div class="grade-row">${review(revision).match(/<form class="grade"[^]*?<\/form>/g).join("")}</div>`
+    : `<a class="flip-bar" href="${REVIEW}/reveal?head=${revision}" hx-push-url="false">Show answer</a>`;
+  return `<style>${styles}</style>
+    <section id="session" class="review-session" data-review="" data-remaining="1"><div>
+      <article class="review-card" data-review-card="" tabindex="-1" data-key-item="review|${CARD}">
+        <header class="review-top"><div class="review-origin">Notes</div></header>
+        <div class="review-prompt">${shown ? "Paris" : "[...]"}</div>
+        <div class="flip cloze" hx-history="false" data-persist="${reveal(revision)}"${shown ? ' data-shown=""' : ""}>${bar}</div>
+      </article>${shown ? `<div class="assistant">${history}</div>` : ""}</div></section>`;
+}
+
+async function clozeReview(t, history) {
+  const server = await ship(t, "0v1");
+  server.render = (req) =>
+    cloze(server.revision, req.url === `${REVIEW}/reveal?head=${server.revision}`, history?.());
+  const browser = await tab(t);
+  const prompt = () => browser.run(`document.querySelector(".review-prompt").textContent`);
+  return { server, browser, prompt };
+}
+
+// Run the double taps alone so other tabs cannot delay the second tap past the guard.
 test("a second tap on Show answer cannot grade, but a later tap or an immediate key can", needsChromium, async (t) => {
   const server = await ship(t, "0v1");
   const browser = await tab(t);
@@ -737,6 +730,60 @@ test("a second tap on Show answer cannot grade, but a later tap or an immediate 
       assert.deepEqual(server.posts.slice(before), [["0v1", keyboard ? "hard" : "good"]]);
       assert.equal(await browser.revealed(), false);
     }
+  }
+});
+
+test("a second tap on a cloze card's Show answer cannot grade, but a later tap can", needsChromium, async (t) => {
+  const { server, browser, prompt } = await clozeReview(t);
+  await browser.open(server.origin + REVIEW);
+  const point = await flipBarPoint(browser);
+  await browser.swap(() => click(browser, point));
+  assert.equal(await browser.run(`document.elementFromPoint(${point.x}, ${point.y}).closest(".grade")?.dataset.grade`),
+    "good");
+  await click(browser, point, 2);
+  await sleep(350);
+  assert.equal(await browser.grades(), 0);
+  assert.equal(await prompt(), "Paris");
+  server.answers.push([200, "0v2"]);
+  await browser.swap(() => click(browser, point));
+  assert.deepEqual(server.posts, [["0v1", "good"]]);
+});
+
+// These tests run in parallel. The timing-sensitive double-tap guard tests stay outside this suite.
+describe("Chromium", { concurrency: Math.min(4, availableParallelism()) }, () => {
+
+test("open requires a new, ready document and reports navigation failures", needsChromium, async (t) => {
+  const server = await ship(t);
+  const browser = await tab(t);
+  const url = server.origin + REVIEW;
+  await browser.open(url);
+  server.render = () => "<h1>Reloaded</h1>";
+  await browser.open(url);
+  assert.equal(await browser.run(`document.querySelector("h1").textContent`), "Reloaded");
+  await assert.rejects(browser.open(url + "#session"), /did not start a new document/);
+  await assert.rejects(browser.open("about:blank", 5), /Timed out waiting for about:blank to load with htmx/);
+  assert.equal(await browser.run("typeof window.settled"), "undefined");
+  await assert.rejects(browser.open("http://127.0.0.1:1/"), /Page.navigate .*net::ERR_UNSAFE_PORT/);
+});
+
+function styledPage(content) {
+  const html = `<!doctype html><html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>${styles}</style><script>${htmx}</script><script>${shell}</script>
+    </head><body><main id="seer-app">${content}</main></body></html>`;
+  return `data:text/html;charset=utf-8;base64,${Buffer.from(html).toString("base64")}`;
+}
+
+test("increased contrast gives panel dividers the same edge as inputs", needsChromium, async (t) => {
+  const browser = await tab(t);
+  await browser.open(styledPage('<div class="panel"><input></div>'));
+  for (const value of ["light", "dark"]) {
+    await browser.send("Emulation.setEmulatedMedia", { features: [
+      { name: "prefers-color-scheme", value }, { name: "prefers-contrast", value: "more" },
+    ] });
+    const [line, edge] = await browser.run(`['.panel', 'input'].map(selector =>
+      getComputedStyle(document.querySelector(selector)).borderTopColor)`);
+    assert.equal(line, edge, value);
   }
 });
 
@@ -1761,32 +1808,6 @@ test("RWKV loads newly pinned bytes at still-cached URLs in Chromium", needsChro
   assert.deepEqual(result, { loaded: ["engine-v2", "weights-v2"], artifact: hash(manifest) });
 });
 
-// A cloze card, shaped like +cloze-card: the ship sends the answer only when
-// the reveal link is followed.
-function cloze(revision, shown, history = "") {
-  const bar = shown
-    ? `<a class="flip-bar" href="${REVIEW}" hx-push-url="false">Hide answer</a>
-       <div class="review-answer">back</div>
-       <div class="grade-row">${review(revision).match(/<form class="grade"[^]*?<\/form>/g).join("")}</div>`
-    : `<a class="flip-bar" href="${REVIEW}/reveal?head=${revision}" hx-push-url="false">Show answer</a>`;
-  return `<style>${styles}</style>
-    <section id="session" class="review-session" data-review="" data-remaining="1"><div>
-      <article class="review-card" data-review-card="" tabindex="-1" data-key-item="review|${CARD}">
-        <header class="review-top"><div class="review-origin">Notes</div></header>
-        <div class="review-prompt">${shown ? "Paris" : "[...]"}</div>
-        <div class="flip cloze" hx-history="false" data-persist="${reveal(revision)}"${shown ? ' data-shown=""' : ""}>${bar}</div>
-      </article>${shown ? `<div class="assistant">${history}</div>` : ""}</div></section>`;
-}
-
-async function clozeReview(t, history) {
-  const server = await ship(t, "0v1");
-  server.render = (req) =>
-    cloze(server.revision, req.url === `${REVIEW}/reveal?head=${server.revision}`, history?.());
-  const browser = await tab(t);
-  const prompt = () => browser.run(`document.querySelector(".review-prompt").textContent`);
-  return { server, browser, prompt };
-}
-
 test("keys reveal, hide and grade a cloze card, and nothing grades while it is masked", needsChromium, async (t) => {
   const { server, browser, prompt } = await clozeReview(t);
   await browser.open(server.origin + REVIEW);
@@ -1808,22 +1829,6 @@ test("keys reveal, hide and grade a cloze card, and nothing grades while it is m
   await browser.run(`document.querySelector(".flip-bar").focus(); true`);
   await browser.swap(() => browser.press(" "));
   assert.equal(await prompt(), "Paris");
-});
-
-test("a second tap on a cloze card's Show answer cannot grade, but a later tap can", needsChromium, async (t) => {
-  const { server, browser, prompt } = await clozeReview(t);
-  await browser.open(server.origin + REVIEW);
-  const point = await flipBarPoint(browser);
-  await browser.swap(() => click(browser, point));
-  assert.equal(await browser.run(`document.elementFromPoint(${point.x}, ${point.y}).closest(".grade")?.dataset.grade`),
-    "good");
-  await click(browser, point, 2);
-  await sleep(350);
-  assert.equal(await browser.grades(), 0);
-  assert.equal(await prompt(), "Paris");
-  server.answers.push([200, "0v2"]);
-  await browser.swap(() => click(browser, point));
-  assert.deepEqual(server.posts, [["0v1", "good"]]);
 });
 
 test("a question poll keeps a cloze card revealed until the card changes", needsChromium, async (t) => {
@@ -1851,4 +1856,6 @@ test("revealing a cloze card keeps the address and history, and Back masks it ag
   await browser.back();
   assert.equal(await prompt(), "[...]");
   assert.equal(await browser.run(`document.querySelectorAll(".grade-row").length`), 0);
+});
+
 });
