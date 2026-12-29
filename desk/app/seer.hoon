@@ -718,6 +718,7 @@
         form-fields=(map @t @t)
         form-fence=(unit @)
         htmx-request=$~(%.n ?)
+        fragment=(unit stack-fragment:index)
     ==
 ::
 |_  bol=bowl:gall
@@ -1243,6 +1244,7 @@
     =/  name   (@tas i.t.t.t.t.site.request-line)
     ?.  ?&(?=(^ owner) (valid-slug name))
       (respond-payload eyre-id not-found:gen)
+    =.  fragment  (stack-fragment-target u.owner name args.request-line)
     =/  dsk     (get-arg args.request-line 'desk')
     =/  qry     (get-arg args.request-line 'q')
     =/  pick    (get-arg args.request-line 'pick')
@@ -2031,6 +2033,28 @@
     ==
   (respond-page eyre-id page `message)
 ::
+++  stack-fragment-target
+  |=  [owner=@p name=@tas args=(list [k=@t v=@t])]
+  ^-  (unit stack-fragment:index)
+  ?.  htmx-request  ~
+  =/  kind  (get-arg args 'fragment')
+  ?~  kind  ~
+  =/  item  (bind (get-arg args 'item') |=(id=@t (@tas id)))
+  =/  remote  (get-arg args 'remote')
+  ::  Require exactly the fields for one poll, including no duplicates.
+  ?.  =((lent args) ?:(?&(?=(~ item) ?=(~ remote)) 1 2))  ~
+  ?:  ?&(?=(^ item) !(valid-slug u.item))  ~
+  ?.  (context-scope-exists [%stack owner name item])  ~
+  ?^  remote
+    ?.  ?&  =('remote' u.kind)
+            ?=(^ (slaw %p u.remote))
+        ==
+      ~
+    `[%remote u.remote]
+  ?:  =('sources' u.kind)  `[%sources item]
+  ?.  ?&(=('questions' u.kind) ?=(^ item))  ~
+  `[%questions u.item]
+::
 ++  respond-page
   |=  [eyre-id=@ta page=page:index notice=(unit @t)]
   ^-  (quip card _state)
@@ -2146,7 +2170,7 @@
     ?.  ?=(%stack-browse -.page)  ~
     (clay-picker desk.page q.page)
   =/  desks=(list @tas)
-    ?:(?=(?(%stack %stack-browse) -.page) clay-desks ~)
+    ?:(?&(?=(~ fragment) ?=(?(%stack %stack-browse) -.page)) clay-desks ~)
   %-  page-response
   =/  stale=(map @tas ?(%stale %gone))
     ?.  ?=(?(%stack %stack-browse) -.page)  ~
@@ -2165,7 +2189,7 @@
     =/  =wire  /import/(scot %p who)/[name]
     ?:  (~(has by wex.bol) [wire who %seer])  missing
     (~(put in missing) [who name])
-  %:  render:index
+  %:  (render-for:index fragment)
     our.bol  now.bol
     watched
     disconnected

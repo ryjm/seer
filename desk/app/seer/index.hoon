@@ -82,7 +82,15 @@
         =/  suffix  (spud pax)
         (result suffix suffix %.n)
   ==
-++  render
++$  stack-fragment
+  $%  [%questions item=@tas]
+      [%sources card=(unit @tas)]
+      [%remote ship=@t]
+  ==
+::
+++  render  (render-for ~)
+++  render-for
+  |=  fragment=(unit stack-fragment)
   |=  $:  our=@p
           now=@da
           watched=(set @tas)
@@ -135,6 +143,7 @@
   =/  inbox-active=?  ?=(%inbox -.page)
   =/  shared-active=?  ?=(%subscriptions -.page)
   =/  due-by-stack=(map [@p @tas] @ud)
+    ?^  fragment  ~
     ?.  ?|(library-active shared-active)  ~
     %+  roll  reviews
     |=  [rev=review counts=(map [@p @tas] @ud)]
@@ -196,7 +205,7 @@
     ?:  =(a-rank b-rank)
       (lth -.a -.b)
     (lth a-rank b-rank)
-  =<  (identify-posts document)
+  =<  (identify-posts ?~(fragment document (poll-document u.fragment)))
   |%
   ++  identify-posts
     |=  tree=manx
@@ -1146,6 +1155,41 @@
         ;kbd.nav-key(aria-hidden "true"): {shortcut}
       ==
       ;+  count
+    ==
+  ::
+  ++  review-counter
+    ;span#review-count.nav-count: {(scow %ud (lent reviews))}
+  ::
+  ++  inbox-counter
+    ;span#inbox-count.nav-count: {(scow %ud inbox-count)}
+  ::
+  ++  poll-document
+    |=  target=stack-fragment
+    ^-  manx
+    =/  [owner=@p name=@tas]
+      ?+  -.page  !!
+        %stack         +.page
+        %stack-browse  [owner.page name.page]
+      ==
+    ;html
+      ;head;
+      ;body
+        ;+  review-counter
+        ;+  inbox-counter
+        ;+  ?-  -.target
+              %sources  (source-region owner name card.target)
+              %remote   (remote-files (stack-url owner name) (trip ship.target))
+              %questions
+                ::  The swap handler also refreshes the inspector and form revisions.
+                =/  selected  (need (lookup-stack owner name))
+                =/  row  (~(got by items.selected) item.target)
+                ;div
+                  ;+  ?.  =(owner our)  ;span.hidden;
+                      (delete-stack-form name)
+                  ;+  (item-row owner name item.target row (card-questions owner name item.target))
+                ==
+            ==
+      ==
     ==
   ::
   ++  document
@@ -4263,11 +4307,11 @@
             ;nav.primary-nav(aria-label "Primary")
               ;+  %:  nav-link
                     review-active  "/apps/seer/review"  "Review"  "g r"
-                    ;span#review-count.nav-count: {(scow %ud (lent reviews))}
+                    review-counter
                   ==
               ;+  %:  nav-link
                     inbox-active  "/apps/seer/inbox"  "Inbox"  "g i"
-                    ;span#inbox-count.nav-count: {(scow %ud inbox-count)}
+                    inbox-counter
                   ==
               ;+  %:  nav-link
                     library-active  "/apps/seer/stacks"  "Library"  "g l"
@@ -5922,22 +5966,14 @@
   ++  context-panel
     |=  [owner=@p stack-name=@tas card=(unit @tas)]
     ^-  manx
-    =/  rows
-      (ordered-contexts (~(get ja panel-sources) [%stack owner stack-name card]))
     =/  scope-key=tape
       ?~(card "stack" "card|{(trip u.card)}")
     =/  persist-key=tape
       "context|{(scow %p owner)}|{(trip stack-name)}|{scope-key}"
     =/  card-scope=?  ?=(^ card)
-    =/  count=@ud  (lent rows)
+    =/  count=@ud  (lent (~(get ja panel-sources) [%stack owner stack-name card]))
     =/  panel-title=tape  ?:(card-scope "Card sources" "Stack sources")
     =/  source-word=tape  ?:(=(count 1) "source" "sources")
-    =/  attached=(set @t)
-      %-  silt
-      %+  turn  rows
-      |=  [context-id=@tas source=context-source]
-      ^-  @t
-      locator.source
     ;details.context-panel
       =data-persist  persist-key
       ;summary.context-summary
@@ -5947,20 +5983,34 @@
         ;span.context-count: {(scow %ud count)} {source-word}
       ==
       ;div.context-body
-        ;+
-        ?~  rows
-          ;p.context-empty: Add a note, file, or web page for the assistant to use as a reference.
-        %:  poll-region
-          "sources-{(scow %ux (sham [owner stack-name card]))}"
-          (stack-url owner stack-name)
-          (contexts-waiting rows)
-          ;div.context-list
-            ;*  %+  turn  rows
-                |=  [context-id=@tas source=context-source]
-                (context-source-row context-id source attached)
-          ==
-        ==
+        ;+  (source-region owner stack-name card)
         ;+  (context-source-form owner stack-name card)
+      ==
+    ==
+  ::
+  ++  source-region
+    |=  [owner=@p stack-name=@tas card=(unit @tas)]
+    ^-  manx
+    =/  rows
+      (ordered-contexts (~(get ja panel-sources) [%stack owner stack-name card]))
+    ?~  rows
+      ;p.context-empty: Add a note, file, or web page for the assistant to use as a reference.
+    =/  attached=(set @t)
+      %-  silt
+      %+  turn  rows
+      |=  [context-id=@tas source=context-source]
+      ^-  @t
+      locator.source
+    =/  url  (stack-url owner stack-name)
+    =/  suffix  ?~(card "" "&item={(trip u.card)}")
+    %:  poll-region
+      "sources-{(scow %ux (sham [owner stack-name card]))}"
+      "{url}?fragment=sources{suffix}"
+      (contexts-waiting rows)
+      ;div.context-list
+        ;*  %+  turn  rows
+            |=  [context-id=@tas source=context-source]
+            (context-source-row context-id source attached)
       ==
     ==
   ::
@@ -6181,11 +6231,6 @@
     |=  [page-base=tape owner=@p stack-name=@tas]
     ^-  manx
     =/  remote-value=tape  ?:(?=(%stack-browse -.page) (trip remote.page) "")
-    =/  rship=(unit @p)
-      ?:  =("" remote-value)  ~
-      (slaw %p (crip remote-value))
-    =/  unreachable-copy=tape
-      "{remote-value} shares nothing there, or it could not be reached. Try again in a moment."
     ;div.clay-remote
       ;form.inline
         =method   "post"
@@ -6199,34 +6244,44 @@
         ==
         ;button.secondary(type "submit"): Browse ship
       ==
-      ;+  ?~  rship  ;span.hidden;
-          =/  entry  (~(get by remotes) u.rship)
-          =/  poll-url=tape  "{page-base}?remote={remote-value}"
-          =/  waiting=?  ?&(?=(^ entry) =(0 rev.u.entry) !=(*@da at.u.entry))
-          %-  poll-region
-          :-  "remote-files"
-          :-  poll-url
-          :-  waiting
-          ?:  waiting
-            ;p.muted
-              ;+  ;/("Asking {remote-value} for its shared files... ")
-              ;a(href poll-url): Check again
-            ==
-          ?~  entry  ;p.muted: {unreachable-copy}
-          ?:  =(0 rev.u.entry)  ;p.muted: {unreachable-copy}
-          ?~  entries.u.entry
-            ;p.muted: {remote-value} shares nothing right now.
-          ;ul.clay-browse
-            ;*  ?.  (gth rev.u.entry 500)  ~
-                :_  ~
-                ;li.clay-results-meta: showing 500 of {(scow %ud rev.u.entry)} shared files
-            ;*  %+  turn  entries.u.entry
-                |=  [pax=path label=@t mark=@tas size=@ud]
-                ^-  manx
-                =/  loc=tape  "/{remote-value}{(spud pax)}"
-                ;li
-                  ;+  (clay-link page-base loc (trip label))
-                ==
+      ;+  (remote-files page-base remote-value)
+    ==
+  ::
+  ++  remote-files
+    |=  [page-base=tape remote-value=tape]
+    ^-  manx
+    =/  rship=(unit @p)
+      ?:  =("" remote-value)  ~
+      (slaw %p (crip remote-value))
+    =/  unreachable-copy=tape
+      "{remote-value} shares nothing there, or it could not be reached. Try again in a moment."
+    ?~  rship  ;span.hidden;
+    =/  entry  (~(get by remotes) u.rship)
+    =/  poll-url=tape  "{page-base}?remote={remote-value}"
+    =/  waiting=?  ?&(?=(^ entry) =(0 rev.u.entry) !=(*@da at.u.entry))
+    %-  poll-region
+    :-  "remote-files"
+    :-  "{poll-url}&fragment=remote"
+    :-  waiting
+    ?:  waiting
+      ;p.muted
+        ;+  ;/("Asking {remote-value} for its shared files... ")
+        ;a(href poll-url): Check again
+      ==
+    ?~  entry  ;p.muted: {unreachable-copy}
+    ?:  =(0 rev.u.entry)  ;p.muted: {unreachable-copy}
+    ?~  entries.u.entry
+      ;p.muted: {remote-value} shares nothing right now.
+    ;ul.clay-browse
+      ;*  ?.  (gth rev.u.entry 500)  ~
+          :_  ~
+          ;li.clay-results-meta: showing 500 of {(scow %ud rev.u.entry)} shared files
+      ;*  %+  turn  entries.u.entry
+          |=  [pax=path label=@t mark=@tas size=@ud]
+          ^-  manx
+          =/  loc=tape  "/{remote-value}{(spud pax)}"
+          ;li
+            ;+  (clay-link page-base loc (trip label))
           ==
     ==
   ::
@@ -6360,7 +6415,7 @@
         ;div.hidden;
       %:  poll-region
         "questions-{(scow %ux (sham [owner stack-name item-name]))}"
-        poll-url
+        ?:(review-active poll-url "{poll-url}?fragment=questions&item={(trip item-name)}")
         (questions-waiting rows)
         ;div.ai-history.section
           ;*  %+  turn  rows
