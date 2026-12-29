@@ -85,7 +85,12 @@ test("real artifact: weights.bin and engine.wasm are the pinned files, and the m
   assert.match(weights, /^[0-9a-f]{64}$/);
   assert.equal(await sha256Hex(read("weights.bin")), weights, "weights.bin is the upstream file the build pins");
   assert.equal(await sha256Hex(read("engine.wasm")), engine, "engine.wasm is the build rwkv-engine/engine.wasm.sha256 pins");
+  const files = {};
+  for (const name of ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES", "rwkv-engine-source.tar", "WEIGHTS-NOTICE.md"]) {
+    files[name] = await sha256Hex(read(name));
+  }
   assert.deepEqual(JSON.parse(new TextDecoder().decode(read("manifest.json"))), {
+    files,
     engine: { url: "engine.wasm", sha256: engine },
     weights: { url: "weights.bin", sha256: weights },
   });

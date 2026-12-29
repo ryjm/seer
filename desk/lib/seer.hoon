@@ -276,6 +276,14 @@
       'Too many retained references were selected for deletion. Select a smaller group.'
     %invocation-limit
       'This task has used its allowed AI requests. Review its progress and any existing result before starting more work.'
+    %catalog-timeout
+      'The model list request timed out. Refresh the list in Settings.'
+    %catalog-cancelled
+      'The model list request was cancelled. Refresh the list in Settings.'
+    %catalog-http-error
+      'The provider could not return the model list. Refresh the list in Settings.'
+    %catalog-too-large
+      'The provider returned a model list larger than 1 MiB.'
     ?(%model-limit %invalid-model-catalog)
       'Seer could not accept the list of AI models returned by the provider. Refresh the catalog from Settings.'
     ?(%invalid-capture %invalid-proposal %invalid-request)

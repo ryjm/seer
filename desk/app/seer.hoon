@@ -134,6 +134,57 @@
   |=  store=rwkv-store
   ^-  @ud
   (roll ~(val by store) |=([blob=rwkv-blob n=@ud] (add n p.data.blob)))
+::  Every stored manifest is a rollback root, even with scheduling off.
+::  Older manifests omit the companion hashes, so keep all source and
+::  notices for them. If a root cannot be read, collect nothing.
+::
+++  rwkv-retained
+  |=  [store=rwkv-store pin=(unit @ux)]
+  ^-  (unit rwkv-store)
+  ?:  ?&(?=(^ pin) !(~(has by store) u.pin))  ~
+  =/  digest
+    |=  hex=@t
+    ^-  (unit @ux)
+    ?.  =(64 (met 3 hex))  ~
+    (rwkv-blob-sha (crip (cass (trip hex))))
+  =/  rows  ~(tap by store)
+  =/  roots  rows
+  =|  keep=(set @ux)
+  =/  legacy=?  %.n
+  |-  ^-  (unit rwkv-store)
+  ?~  roots
+    :-  ~
+    %-  malt
+    %+  skim  rows
+    |=  [sha=@ux blob=rwkv-blob]
+    ?:  (~(has in keep) sha)  %.y
+    ?&(legacy !?=(?(%'application/wasm' %'application/octet-stream') type.blob))
+  =/  [sha=@ux blob=rwkv-blob]  i.roots
+  ?.  ?|(=(`sha pin) =(%'application/json' type.blob))  $(roots t.roots)
+  =/  manifest  (decode:net q.data.blob)
+  ?~  manifest  ~
+  =/  binary
+    |=  key=@t
+    ^-  (unit @ux)
+    =/  entry  (get:net u.manifest key)
+    ?~  entry  ~
+    (biff (get-string:net u.entry 'sha256') digest)
+  =/  engine  (binary 'engine')
+  =/  weights  (binary 'weights')
+  ?~  engine  ~
+  ?~  weights  ~
+  =.  keep  (~(gas in keep) ~[sha u.engine u.weights])
+  =/  files  (get:net u.manifest 'files')
+  ?~  files  $(roots t.roots, legacy %.y)
+  =/  names=(list @t)
+    ~['LICENSE' 'NOTICE' 'THIRD-PARTY-LICENSES' 'rwkv-engine-source.tar' 'WEIGHTS-NOTICE.md']
+  =/  hashes
+    %+  murn  names
+    |=  name=@t
+    (biff (get-string:net u.files name) digest)
+  ?.  =((lent hashes) (lent names))  ~
+  $(roots t.roots, keep (~(gas in keep) hashes))
+::
 ::  +in-unit-interval: a probability. nan fails both comparisons.
 ::
 ++  in-unit-interval
@@ -1003,18 +1054,32 @@
     p.result
   ::
       %'POST'
-    =/  fields=(map @t @t)
+    =/  pairs=(list [@t @t])
       =/  body  (fall body.request.inbound-request *octs)
       ::  A form is text. Its atom must represent every declared byte.
       ?.  =(p.body (met 3 q.body))  ~
       ?^  (find "%00" (trip q.body))  ~
-      ::  +malt keeps the last pair. Match +get-arg on the original order.
-      (malt (flop (pairs:form q.body)))
+      (pairs:form q.body)
+    ::  Each selected source and provider has its own checkbox name.
+    ::  Reject ambiguous decoded names before choosing any field value.
+    =/  names  (turn pairs |=([key=@t *] key))
+    ?.  =((lent names) ~(wyt in (silt names)))
+      (respond-payload eyre-id (json-status 400 (error-json 'duplicate-field' 'form')))
+    =/  fields=(map @t @t)  (malt pairs)
     =/  result=(each (quip card _state) tang)
       (mule |.((web-post(form-fields fields) eyre-id request-line fields)))
     ?:  ?=(%| -.result)
       (respond-page eyre-id [%inbox ~] `'Invalid form. No operation was applied.')
     p.result
+  ::
+      %'DELETE'
+    ?.  ?=([[~ [%apps %seer %rwkv %unreferenced ~]] ~] request-line)
+      (respond-payload eyre-id [[405 ~] ~])
+    =/  kept  (rwkv-retained rwkv-blobs.state artifact-hash.rwkv.state)
+    ?~  kept
+      (respond-payload eyre-id (json-status 409 (error-json 'invalid-manifest' 'rwkv')))
+    =.  rwkv-blobs.state  u.kept
+    (respond-payload eyre-id [[204 ~] ~])
   ::
       %'PUT'
     ?.  ?=([[~ [%apps %seer %rwkv @t ~]] ~] request-line)
@@ -5693,6 +5758,39 @@
       now.bol
   ==
 ::
+::  A refresh request acknowledges queuing. Its asynchronous result has
+::  its own system receipt, identifiable by provider and attempt, without
+::  keeping provider response bodies or changing the original receipt.
+::
+++  settle-catalog
+  |=  [provider=ai-provider serial=@ud result=(each (list assistant-model) @tas)]
+  ^-  (quip card _state)
+  =.  catalog-active.state  (~(del by catalog-active.state) provider)
+  =/  act=action
+    ?:  ?=(%& -.result)  [%replace-assistant-models provider 'catalog' p.result]
+    [%refresh-catalog provider]
+  =/  id  (crip "catalog-{(trip provider)}-{(scow %ud serial)}-{(trip (local-operation act))}")
+  =/  cmd  (make-command epoch.operating.state id act)
+  ?:  ?=(%& -.result)
+    (apply-command(system-authorized %.y, operator-authorized %.y) cmd)
+  ?:  (~(has by receipts.operating.state) [epoch.cmd id])  [~ state]
+  =/  receipt=operation-receipt
+    %*  .  *operation-receipt
+      epoch       epoch.cmd
+      id          id
+      digest      digest.cmd
+      submission  submission.cmd
+      action      %refresh-catalog
+      status      %blocked
+      reason      p.result
+      effect      %none
+      authority   %system
+      attempt     `serial
+      revision    revision.operating.state
+      at          now.bol
+    ==
+  (retain-receipt receipt ~)
+::
 ++  take-catalog
   |=  [provider=ai-provider serial=@ud res=client-response:iris]
   ^-  (quip card _state)
@@ -5702,17 +5800,15 @@
   ?-    -.res
       %progress
     ?.  (gth bytes-read.res 1.048.576)  [~ state]
-    =.  catalog-active.state  (~(del by catalog-active.state) provider)
-    :_  state
-    ~[(cancel-card:net /seer-catalog/(scot %tas provider)/(scot %ud serial))]
+    =^  moves  state  (settle-catalog provider serial [%| %catalog-too-large])
+    [[(cancel-card:net /seer-catalog/(scot %tas provider)/(scot %ud serial)) moves] state]
       %cancel
-    [~ state(catalog-active (~(del by catalog-active.state) provider))]
+    (settle-catalog provider serial [%| %catalog-cancelled])
       %finished
-    =.  catalog-active.state  (~(del by catalog-active.state) provider)
-    ?:  (gte now.bol deadline.u.active)  [~ state]
-    ?.  =(200 status-code.response-header.res)  [~ state]
+    ?:  (gte now.bol deadline.u.active)  (settle-catalog provider serial [%| %catalog-timeout])
+    ?.  =(200 status-code.response-header.res)  (settle-catalog provider serial [%| %catalog-http-error])
     =/  whole  (whole-body 1.048.576 full-file.res)
-    ?~  whole  [~ state]
+    ?~  whole  (settle-catalog provider serial [%| %catalog-too-large])
     =/  body  u.whole
     =/  rows
       ?-  provider
@@ -5720,8 +5816,8 @@
         %claude  (claude-catalog:net body)
       ==
     =/  profiles  (catalog-profiles provider rows)
-    ?~  profiles  [~ state]
-    (system-command [%replace-assistant-models provider 'catalog' profiles])
+    ?~  profiles  (settle-catalog provider serial [%| %invalid-model-catalog])
+    (settle-catalog provider serial [%& profiles])
   ==
 ::
 ::  queued work belongs to the old account. running requests already
@@ -5767,9 +5863,8 @@
   =/  active  (~(get by catalog-active.state) provider)
   ?~  active  [~ state]
   ?.  =(serial serial.u.active)  [~ state]
-  =.  catalog-active.state  (~(del by catalog-active.state) provider)
-  :_  state
-  ~[(cancel-card:net /seer-catalog/(scot %tas provider)/(scot %ud serial))]
+  =^  moves  state  (settle-catalog provider serial [%| %catalog-timeout])
+  [[(cancel-card:net /seer-catalog/(scot %tas provider)/(scot %ud serial)) moves] state]
 ::
 ++  serve-shared-manifest
   ^-  (quip card _state)

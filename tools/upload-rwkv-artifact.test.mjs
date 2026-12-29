@@ -24,9 +24,10 @@ const types = {
   "WEIGHTS-NOTICE.md": "text/markdown; charset=utf-8",
 };
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-// one build: the manifest names the engine and weights beside it
+const companions = Object.keys(types).filter(name => !["engine.wasm", "weights.bin", "manifest.json"].includes(name));
 const content = (name) => name === "manifest.json"
   ? JSON.stringify({
+    files: Object.fromEntries(companions.map(name => [name, sha256(content(name))])),
     engine: { url: "engine.wasm", sha256: sha256(content("engine.wasm")) },
     weights: { url: "weights.bin", sha256: sha256(content("weights.bin")) },
   })
@@ -166,6 +167,38 @@ test("refuses malformed manifests and swapped file hashes before any PUT", async
   }
 });
 
+test("every companion must match the manifest before the first PUT", async (t) => {
+  for (const name of companions) {
+    const dir = artifactDir(t);
+    writeFileSync(join(dir, name), "different build");
+    writeFileSync(join(dir, "curl"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+    const out = await upload(["http://[::1]", dir], { SEER_COOKIE: cookie, PATH: dir + ":" + process.env.PATH });
+    assert.equal(out.code, 1, out.stderr);
+    assert.equal(out.stdout, "", name);
+  }
+});
+
+test("upload holds a reader lock for copying and releases it before the first PUT", async (t) => {
+  const dir = artifactDir(t);
+  writeFileSync(join(dir, "cp"), [
+    "#!/usr/bin/env bash",
+    'flock -n -x "$OUT" true && exit 43',
+    'flock -n -s "$OUT" true || exit 44',
+    'PATH="$ORIGINAL_PATH" exec cp "$@"',
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(dir, "curl"), [
+    "#!/usr/bin/env bash",
+    'flock -n -x "$OUT" true || exit 45',
+    'cat >/dev/null',
+    'printf "\\n201"',
+  ].join("\n"), { mode: 0o755 });
+  const out = await upload(["http://[::1]", dir], {
+    SEER_COOKIE: cookie, OUT: dir, PATH: dir + ":" + process.env.PATH, ORIGINAL_PATH: process.env.PATH,
+  });
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout.match(/^stored /gm)?.length, 8);
+});
+
 test("a checksum failure stops the upload before any PUT, even if the digest was printed", async (t) => {
   const dir = artifactDir(t);
   writeFileSync(join(dir, "sha256sum"), `#!/usr/bin/env bash
@@ -223,7 +256,7 @@ test("uploads one build and prints the manifest the ship accepted", async (t) =>
   });
 });
 
-// The store has no delete, so a refusal part way must leave nothing served
+// A refusal part way must leave nothing served
 // without its licenses: notices and source go first, the manifest last.
 test("uploads licenses, notices and source first and the manifest last", async (t) => {
   const dir = artifactDir(t);

@@ -194,7 +194,8 @@ The ship can serve the artifact itself. %seer keeps an owner-only store of files
 
 - `PUT /apps/seer/rwkv/<sha256>` stores the request body. The ship computes the body's SHA-256 and refuses the upload unless it equals the path. The `Content-Type` must be one of `application/json`, `application/wasm`, `application/octet-stream`, `application/x-tar`, `text/plain; charset=utf-8`, or `text/markdown; charset=utf-8`, and is served back with the file.
 - `GET /apps/seer/rwkv/<sha256>` returns the stored bytes with their `Content-Type`, `Cache-Control: private, max-age=31536000, immutable`, and `Vary: Cookie`: the bytes at a hash never change, and the browser reuses a cached copy only for a request carrying the same session cookie.
-- All stored files together hold at most 16 MiB (`rwkv-store-cap` in `desk/sur/seer.hoon`). An upload that would take the total past it is refused. Uploading bytes already stored adds nothing to the total. There is no delete.
+- All stored files together hold at most 16 MiB (`rwkv-store-cap` in `desk/sur/seer.hoon`). An upload that would take the total past it is refused. Uploading bytes already stored adds nothing to the total.
+- After stopping uploads, the owner can send `DELETE /apps/seer/rwkv/unreferenced` to reclaim space from abandoned uploads. Every stored JSON manifest and the configured pin protect their engine, weights, source, licenses and notices. Older manifests lack companion hashes, so cleanup keeps all source and notice files while any older manifest remains. A missing pinned manifest or unreadable manifest blocks cleanup.
 - Only the owner, authenticated with the ship's session cookie, reads or writes the store. Any other request to `/apps/seer/rwkv/`, unauthenticated or from another ship, gets `403` with no body, not the login redirect the pages give.
 
 | method | status | body | meaning |
@@ -206,6 +207,8 @@ The ship can serve the artifact itself. %seer keeps an owner-only store of files
 | `PUT` | `415` | `{"code": "unsupported-type", "value": "<segment>"}` | `Content-Type` not in the list; nothing stored |
 | `GET` | `200` | the file | |
 | `GET` | `404` | | no file at that hash |
+| `DELETE` | `204` | | cleanup complete |
+| `DELETE` | `409` | `{"code":"invalid-manifest","value":"rwkv"}` | cannot establish all references, nothing removed |
 | any | `403` | | not the owner |
 
 `<segment>` is the last path segment as requested, the `<sha256>` of the PUT.
@@ -214,8 +217,7 @@ With `artifact-url` set to `/apps/seer/rwkv/<manifest sha256>`, the loader fetch
 
 ### Uploading
 
-The uploader uses Node.js to parse the manifest and checks `engine.sha256`
-and `weights.sha256` against their respective files before the first PUT.
+The uploader uses Node.js to verify the engine, weights and the five companion hashes in the manifest’s `files` object before the first PUT. Rebuild older artifacts before uploading them. Building and uploading require `flock` to coordinate access to the artifact directory.
 
 `tools/upload-rwkv-artifact SHIP-URL [DIR]` uploads a built artifact directory (default `rwkv-engine/dist/`): `manifest.json`, `engine.wasm`, `weights.bin`, and the files [Licenses](#licenses) requires beside `engine.wasm` (`LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES`, `rwkv-engine-source.tar`) and `WEIGHTS-NOTICE.md`. It checks every file is present before it uploads any, copies them into a private snapshot, and refuses a manifest that does not name the snapshot's `engine.wasm` and `weights.bin`; it hashes and uploads only the snapshot, so a rebuild of `DIR` during the upload changes nothing it sends. It PUTs each file to `/apps/seer/rwkv/<its sha256>`, stops at the first refusal, and prints each file's path on the ship. It uploads the licenses, notices, and source first, then `engine.wasm` and `weights.bin`, and `manifest.json` last, so a refusal part way, a `413` for instance, never leaves the engine or a manifest stored without the files served beside it. `SHIP-URL` is the ship's origin, `https://<host>[:<port>]` with no path; the script refuses any other URL before sending anything. The one exception is plain `http://` to a loopback address, `localhost`, `127.x.x.x`, or `[::1]`, which never leaves the machine and bypasses any proxy. It reads the owner's session cookie from `SEER_COOKIE` and passes it to curl on stdin, so the cookie is never on a command line. It turns off shell tracing before reading the cookie and runs curl with `--disable`, so a `verbose` or `trace` option in a curl config file cannot log the request headers. A refusal prints only the HTTP status and, when the ship sent one, the error code from the table above, never the response body. Needs `curl` and `sha256sum` or `shasum`.
 
