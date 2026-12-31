@@ -98,7 +98,9 @@ export function validateOrientation(context) {
   return context;
 }
 
-let rpcId = 1_000;
+// %mcp-server echoes a tools/call ID of 1000 or more with Hoon's thousands
+// dot ("id":1.001), which matches no request. Count from 1 to stay below it.
+let rpcId = 1;
 
 async function limitedResponseText(response, maxBytes) {
   const declared = Number(response.headers.get("content-length") || 0);
