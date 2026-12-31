@@ -162,6 +162,12 @@ its pier directory. Then reset the agent:
 **This permanently deletes Seer's state, subscriptions, and provider
 accounts.** Sign in again afterward.
 
+Files that this version deleted can stay in the desk after an upgrade:
+`rsync -a` does not remove them from the mount, a commit that fails discards
+the deletions it carried, and a commit only deletes files the runtime has
+seen since the ship last started. Remove each one from the Dojo, for example
+`|rm /=seer=/app/seer-cli/hoon`.
+
 Earlier versions kept the source of a terminal agent, `%seer-cli`, which this
 version removes. Clay rebuilds every running agent of a desk on commit, so a
 ship that still runs `%seer-cli` must stop it before taking this version:
